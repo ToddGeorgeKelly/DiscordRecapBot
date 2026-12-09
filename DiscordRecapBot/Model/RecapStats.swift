@@ -1,0 +1,305 @@
+import Foundation
+
+/// Turns a raw `ServerArchive` into leaderboards. Pure and synchronous so it's easy to test.
+nonisolated enum RecapStats {
+
+    private struct Tally {
+        var messages = 0, words = 0, longestMessage = 0, attachments = 0, links = 0
+        var mentionsGiven = 0, mentionsReceived = 0, repliesSent = 0, repliesReceived = 0, edits = 0
+        var nightOwl = 0, earlyBird = 0, weekend = 0
+        var allCaps = 0, questions = 0, laughs = 0, oneWord = 0, exclamations = 0, stickers = 0, pins = 0
+        var reactionsGiven = 0, reactionsReceived = 0, selfReacts = 0
+        var characters = 0, workHours = 0, images = 0, gifs = 0, emojis = 0
+        var monologues = 0, chatKills = 0, chatRevivals = 0
+        var channels = Set<String>()
+        /// Messages per day, keyed by day number, with the first timestamp seen that day.
+        var days: [Int: (count: Int, date: Date)] = [:]
+        var dayCount: Int { days.count }
+        var channelCount: Int { channels.count }
+
+        /// Most days in a row with at least one message.
+        var longestStreak: Int {
+            var longest = 0, current = 0, previous: Int?
+            for day in days.keys.sorted() {
+                current = previous.map { day == $0 + 1 } == true ? current + 1 : 1
+                longest = max(longest, current)
+                previous = day
+            }
+            return longest
+        }
+    }
+
+    /// A channel silent at least this long counts as a dead chat (Conversation Killer / Defibrillator).
+    static let deadChatGap: TimeInterval = 4 * 3600
+    /// A monologue is this many messages in a row in one channel…
+    static let monologueLength = 5
+    /// …with no gap between them longer than this.
+    static let monologueGap: TimeInterval = 10 * 60
+    /// Minimum messages for the per-message averages and rates.
+    static let rateMinimum = 50
+
+    private static let customEmojiPattern = /<a?:\w+:\d+>/
+    private static let gifHosts = ["tenor.com/", "giphy.com/"]
+    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "heic"]
+
+    private static let laughPattern = /(?i)\b(lol+|lmf?ao+|haha[ha]*|rofl|xd)\b|😂|🤣|💀/
+
+    static func leaderboards(for archive: ServerArchive, timeZone: TimeZone) -> [Leaderboard] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        var tallies: [String: Tally] = [:]
+        for (id, user) in archive.users where !user.isBot { tallies[id] = Tally() }
+        func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
+
+        var channelCounts: [String: Int] = [:]
+        var hourCounts: [Int: Int] = [:]
+        var emojiCounts: [String: Int] = [:]
+        var hasReactors = false
+
+        for message in archive.messages {
+            channelCounts[message.channelID, default: 0] += 1
+            hourCounts[calendar.component(.hour, from: message.timestamp), default: 0] += 1
+
+            for reaction in message.reactions {
+                emojiCounts[reaction.emoji, default: 0] += reaction.count
+                guard let reactors = reaction.userIDs else { continue }
+                hasReactors = true
+                for reactor in reactors where isHuman(reactor) {
+                    tallies[reactor, default: Tally()].reactionsGiven += 1
+                    if reactor == message.authorID { tallies[reactor, default: Tally()].selfReacts += 1 }
+                }
+            }
+
+            for mentioned in Set(message.mentionedUserIDs) where isHuman(mentioned) && mentioned != message.authorID {
+                tallies[mentioned, default: Tally()].mentionsReceived += 1
+            }
+            if let replyTo = message.replyToAuthorID, isHuman(replyTo), replyTo != message.authorID {
+                tallies[replyTo, default: Tally()].repliesReceived += 1
+            }
+
+            guard isHuman(message.authorID) else { continue }
+            var tally = tallies[message.authorID] ?? Tally()
+            let content = message.content
+            let wordCount = content.split(whereSeparator: \.isWhitespace).count
+            let hour = calendar.component(.hour, from: message.timestamp)
+            let isWeekend = calendar.isDateInWeekend(message.timestamp)
+
+            tally.messages += 1
+            tally.words += wordCount
+            tally.characters += content.count
+            tally.longestMessage = max(tally.longestMessage, content.count)
+            tally.images += imageCount(message)
+            if containsGIF(message) { tally.gifs += 1 }
+            tally.emojis += emojiCount(content)
+            tally.channels.insert(message.channelID)
+            if !isWeekend && (9..<17).contains(hour) { tally.workHours += 1 }
+            tally.attachments += message.attachmentCount
+            tally.stickers += message.stickerCount
+            tally.mentionsGiven += message.mentionedUserIDs.count
+            tally.reactionsReceived += message.reactions.reduce(0) { $0 + $1.count }
+            if message.replyToAuthorID != nil { tally.repliesSent += 1 }
+            if message.isEdited { tally.edits += 1 }
+            if message.isPinned { tally.pins += 1 }
+            if content.contains("http://") || content.contains("https://") { tally.links += 1 }
+            if hour < 5 { tally.nightOwl += 1 }
+            if (5..<8).contains(hour) { tally.earlyBird += 1 }
+            if isWeekend { tally.weekend += 1 }
+            if content.contains("?") { tally.questions += 1 }
+            if content.contains("!") { tally.exclamations += 1 }
+            if wordCount == 1 { tally.oneWord += 1 }
+            if content.contains(laughPattern) { tally.laughs += 1 }
+            let letters = content.filter(\.isLetter)
+            if letters.count >= 5 && letters == letters.uppercased() && letters != letters.lowercased() { tally.allCaps += 1 }
+            if let day = calendar.ordinality(of: .day, in: .era, for: message.timestamp) {
+                let previous = tally.days[day]
+                tally.days[day] = ((previous?.count ?? 0) + 1, min(previous?.date ?? message.timestamp, message.timestamp))
+            }
+            tallies[message.authorID] = tally
+        }
+
+        // Monologues and dead chats depend on message order within each channel.
+        for channelMessages in Dictionary(grouping: archive.messages, by: \.channelID).values {
+            let ordered = channelMessages.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
+            var runLength = 1
+            func endRun(by author: String) {
+                if runLength >= monologueLength && isHuman(author) { tallies[author, default: Tally()].monologues += 1 }
+            }
+            for (previous, message) in zip(ordered, ordered.dropFirst()) {
+                let gap = message.timestamp.timeIntervalSince(previous.timestamp)
+                if gap >= deadChatGap {
+                    if isHuman(previous.authorID) { tallies[previous.authorID, default: Tally()].chatKills += 1 }
+                    if isHuman(message.authorID) { tallies[message.authorID, default: Tally()].chatRevivals += 1 }
+                }
+                if message.authorID == previous.authorID && gap <= monologueGap {
+                    runLength += 1
+                } else {
+                    endRun(by: previous.authorID)
+                    runLength = 1
+                }
+            }
+            if let last = ordered.last { endRun(by: last.authorID) }
+        }
+
+        func name(_ id: String) -> String { archive.users[id]?.displayName ?? "Unknown (\(id.suffix(4)))" }
+
+        /// One entry per person. With `minMessages`, people below it are left out and the blurb says so.
+        func userBoard(_ id: String, _ title: String, _ blurb: String, _ category: Leaderboard.Category,
+                       minMessages: Int = 0, detail: (Tally) -> String? = { _ in nil },
+                       _ value: (Tally) -> Double) -> Leaderboard {
+            let entries = tallies.filter { $0.value.messages >= minMessages }.map { userID, tally in
+                Leaderboard.Entry(id: userID, label: name(userID), value: value(tally), detail: detail(tally))
+            }
+            let blurb = minMessages > 0 ? "\(blurb) (min. \(minMessages) messages)" : blurb
+            return Leaderboard(id: id, title: title, blurb: blurb, category: category, entries: sorted(entries))
+        }
+
+        typealias Spec = (id: String, title: String, blurb: String, category: Leaderboard.Category, value: KeyPath<Tally, Int>)
+        let specs: [Spec] = [
+            ("messages", "Messages sent", "Who talked the most (and the least).", .activity, \.messages),
+            ("words", "Words typed", "Total words across all messages.", .activity, \.words),
+            ("activeDays", "Days active", "Distinct days they posted at least once.", .activity, \.dayCount),
+            ("attachments", "Files & images posted", "Attachments uploaded.", .activity, \.attachments),
+            ("links", "Links shared", "Messages containing a link.", .activity, \.links),
+            ("mentionsGiven", "@ mentions made", "Who pings people the most.", .activity, \.mentionsGiven),
+            ("mentionsReceived", "Got @'d", "Who gets pinged the most.", .activity, \.mentionsReceived),
+            ("repliesSent", "Replies sent", "Messages sent as a reply.", .activity, \.repliesSent),
+            ("repliesReceived", "Replies received", "Whose messages get replied to most.", .activity, \.repliesReceived),
+            ("reactionsReceived", "Reactions received", "Reactions on their messages.", .reactions, \.reactionsReceived),
+            ("longestMessage", "Longest single message", "Characters in their biggest wall of text.", .style, \.longestMessage),
+            ("stickers", "Stickers sent", "Sticker enthusiasts.", .style, \.stickers),
+            ("edits", "Messages edited", "Typo fixers and history rewriters.", .style, \.edits),
+            ("pins", "Messages pinned", "Messages of theirs that got pinned.", .style, \.pins),
+            ("allCaps", "ALL CAPS", "Messages typed entirely in capitals.", .style, \.allCaps),
+            ("questions", "Question asker", "Messages containing a question mark.", .style, \.questions),
+            ("exclamations", "Exclaimer!", "Messages containing an exclamation mark.", .style, \.exclamations),
+            ("laughs", "Laugh track", "Messages with lol, lmao, haha, 😂, 💀…", .style, \.laughs),
+            ("oneWord", "One-word wonder", "Messages that are exactly one word.", .style, \.oneWord),
+            ("nightOwl", "Night owl", "Messages sent between midnight and 5 AM.", .timing, \.nightOwl),
+            ("earlyBird", "Early bird", "Messages sent between 5 and 8 AM.", .timing, \.earlyBird),
+            ("weekend", "Weekend warrior", "Messages sent on Saturday or Sunday.", .timing, \.weekend),
+            ("workHours", "Work-hours messages", "Messages sent Monday to Friday, 9 AM to 5 PM.", .timing, \.workHours),
+            ("images", "Images posted", "Pictures uploaded or linked (GIFs not included).", .style, \.images),
+            ("gifs", "GIFs posted", "Messages with a GIF: uploads, Tenor, or Giphy.", .style, \.gifs),
+            ("emojis", "Emoji typed", "Emoji in message text, including custom server emoji.", .style, \.emojis),
+            ("monologues", "Monologues", "Runs of 5+ messages in a row in one channel, each within 10 minutes.", .activity, \.monologues),
+            ("chatKills", "Chat killer", "Times a channel went quiet for 4+ hours right after their message.", .activity, \.chatKills),
+            ("chatRevivals", "Chat reviver", "Times they posted first after a channel was quiet for 4+ hours.", .activity, \.chatRevivals),
+            ("streak", "Longest daily streak", "Most days in a row with at least one message.", .activity, \.longestStreak),
+            ("channelsPosted", "Channels posted in", "Different channels and threads they posted in.", .activity, \.channelCount),
+        ]
+        var boards = specs.map { spec in
+            userBoard(spec.id, spec.title, spec.blurb, spec.category) { Double($0[keyPath: spec.value]) }
+        }
+        boards.append(userBoard("averageWords", "Average words per message",
+                                "Essay writers vs. one-word repliers (min. 10 messages).", .style) { tally in
+            tally.messages >= 10 ? Double(tally.words) / Double(tally.messages) : 0
+        })
+        boards.append(userBoard("averageLength", "Average message length", "Characters per message.", .style,
+                                minMessages: rateMinimum) { Double($0.characters) / Double($0.messages) })
+        boards.append(userBoard("reactionsPerMessage", "Reactions per message", "Average reactions on each message.", .reactions,
+                                minMessages: rateMinimum) { Double($0.reactionsReceived) / Double($0.messages) })
+        boards.append(userBoard("editRate", "% of messages edited", "Share of their messages they went back and edited.", .style,
+                                minMessages: rateMinimum) { Double($0.edits) * 100 / Double($0.messages) })
+        boards.append(userBoard("messagesTenPlus", "Messages sent (10+ club)", "Message counts, leaving out people who barely posted.", .activity,
+                                minMessages: 10) { Double($0.messages) })
+        let dayFormat = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: timeZone)
+        boards.append(userBoard("bestDay", "Biggest single day", "Most messages they sent in one day.", .activity,
+                                detail: { bestDay($0)?.date.formatted(dayFormat) }) { Double(bestDay($0)?.count ?? 0) })
+
+        if hasReactors {
+            boards.append(userBoard("reactionsGiven", "Reactions given", "Who reacts the most.", .reactions) { Double($0.reactionsGiven) })
+            boards.append(userBoard("selfReacts", "Self-reactor", "Reacted to their own message.", .reactions) { Double($0.selfReacts) })
+        }
+
+        boards.append(Leaderboard(id: "duos", title: "Duos", blurb: "Pairs who reply to and @ each other the most.",
+                                  category: .pairs, entries: sorted(duoEntries(archive, name: name))))
+
+        let channelNames = Dictionary(archive.channels.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        boards.append(Leaderboard(
+            id: "topChannels", title: "Busiest channels", blurb: "Messages per channel.", category: .server,
+            entries: sorted(channelCounts.map { .init(id: $0.key, label: "#" + (channelNames[$0.key] ?? $0.key), value: Double($0.value)) })))
+        boards.append(Leaderboard(
+            id: "busiestHours", title: "Busiest hours", blurb: "Messages by hour of day (\(timeZone.identifier)).", category: .server,
+            entries: sorted(hourCounts.map { .init(id: String($0.key), label: hourLabel($0.key), value: Double($0.value)) })))
+        boards.append(Leaderboard(
+            id: "topReactionEmojis", title: "Top reaction emoji", blurb: "Most-used reactions.", category: .server,
+            entries: sorted(emojiCounts.map { .init(id: $0.key, label: $0.key, value: Double($0.value)) })))
+
+        let reactedMessages: [(message: ArchivedMessage, count: Int)] = archive.messages.compactMap { message in
+            let count = message.reactions.reduce(0) { $0 + $1.count }
+            return count > 0 ? (message, count) : nil
+        }
+        let mostReacted: [Leaderboard.Entry] = reactedMessages
+            .sorted { $0.count > $1.count }
+            .prefix(25)
+            .map { item in
+                Leaderboard.Entry(id: item.message.id, label: name(item.message.authorID), value: Double(item.count),
+                                  detail: String(item.message.content.prefix(120)))
+            }
+        boards.append(Leaderboard(id: "mostReactedMessages", title: "Most-reacted messages",
+                                  blurb: "The messages that got the biggest response.", category: .server, entries: mostReacted))
+        return boards
+    }
+
+    /// The day with the most messages; ties go to the earlier day.
+    private static func bestDay(_ tally: Tally) -> (count: Int, date: Date)? {
+        tally.days.values.max { $0.count != $1.count ? $0.count < $1.count : $0.date > $1.date }
+    }
+
+    /// Replies and @mentions between two people, counted once per message.
+    private static func duoEntries(_ archive: ServerArchive, name: (String) -> String) -> [Leaderboard.Entry] {
+        func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
+        var pairs: [String: (first: String, second: String, count: Int)] = [:]
+        for message in archive.messages where isHuman(message.authorID) {
+            let partners = Set(message.mentionedUserIDs + [message.replyToAuthorID].compactMap { $0 })
+            for partner in partners where partner != message.authorID && isHuman(partner) {
+                let ids = [message.authorID, partner].sorted()
+                let key = ids.joined(separator: "|")
+                pairs[key, default: (ids[0], ids[1], 0)].count += 1
+            }
+        }
+        return pairs.map { key, pair in
+            let names = [name(pair.first), name(pair.second)].sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            return Leaderboard.Entry(id: key, label: names.joined(separator: " & "), value: Double(pair.count))
+        }
+    }
+
+    /// Images uploaded (by type or file extension) plus image link previews. GIFs are counted separately.
+    private static func imageCount(_ message: ArchivedMessage) -> Int {
+        let uploads = message.attachments.filter { attachment in
+            if let type = attachment.contentType { return type.hasPrefix("image/") && type != "image/gif" }
+            return imageExtensions.contains((attachment.filename as NSString).pathExtension.lowercased())
+        }
+        return uploads.count + message.embeds.filter { $0.type == "image" }.count
+    }
+
+    private static func containsGIF(_ message: ArchivedMessage) -> Bool {
+        message.attachments.contains { $0.contentType == "image/gif" || $0.filename.lowercased().hasSuffix(".gif") }
+            || message.embeds.contains { $0.type == "gifv" }
+            || gifHosts.contains { message.content.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// Custom emoji like `<:pog:123>` plus Unicode emoji (skin tones and ZWJ families count as one).
+    /// Plain digits, `#` and `*` are technically emoji, so those only count with the emoji variation selector.
+    private static func emojiCount(_ content: String) -> Int {
+        let custom = content.matches(of: customEmojiPattern).count
+        let unicode = content.replacing(customEmojiPattern, with: "").filter { character in
+            guard let first = character.unicodeScalars.first else { return false }
+            return first.properties.isEmojiPresentation
+                || (first.properties.isEmoji && character.unicodeScalars.contains("\u{FE0F}"))
+        }.count
+        return custom + unicode
+    }
+
+    /// Highest value first; ties broken alphabetically so results are stable.
+    private static func sorted(_ entries: [Leaderboard.Entry]) -> [Leaderboard.Entry] {
+        entries.sorted { $0.value != $1.value ? $0.value > $1.value : $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    }
+
+    private static func hourLabel(_ hour: Int) -> String {
+        let suffix = hour < 12 ? "AM" : "PM"
+        let display = hour % 12 == 0 ? 12 : hour % 12
+        return "\(display) \(suffix)"
+    }
+}

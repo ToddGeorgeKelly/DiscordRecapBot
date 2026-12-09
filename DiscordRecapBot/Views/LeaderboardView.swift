@@ -1,0 +1,176 @@
+import Charts
+import SwiftUI
+
+/// A ranked bar chart for one stat, plus the full ranked list underneath.
+struct LeaderboardView: View {
+    let board: Leaderboard
+    /// When shown for an award: adds the award header and starts on the award's end of the ranking.
+    var award: Award? = nil
+
+    enum Order: String, CaseIterable {
+        case most = "Most", least = "Least"
+    }
+
+    /// nil until the user picks; until then, follow the award.
+    @State private var chosenOrder: Order?
+    private var order: Order { chosenOrder ?? (award?.pick == .least ? .least : .most) }
+    @State private var limit = 15
+
+    private var ranked: [(rank: Int, entry: Leaderboard.Entry)] {
+        let numbered = board.entries.enumerated().map { (rank: $0.offset + 1, entry: $0.element) }
+        return order == .most ? numbered : numbered.reversed()
+    }
+
+    private var charted: [(rank: Int, entry: Leaderboard.Entry)] {
+        Array(ranked.prefix(limit))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let award {
+                    awardHeader(award)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(board.title).font(.largeTitle.bold())
+                        Text(board.blurb).foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack {
+                    Picker("Show", selection: Binding(get: { order }, set: { chosenOrder = $0 })) {
+                        ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    Picker("Top", selection: $limit) {
+                        Text("10").tag(10)
+                        Text("15").tag(15)
+                        Text("25").tag(25)
+                        Text("50").tag(50)
+                    }
+                    .fixedSize()
+                }
+
+                if board.entries.isEmpty {
+                    ContentUnavailableView("Nothing here yet", systemImage: "chart.bar")
+                } else {
+                    chart
+                    rankedList
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    private func awardHeader(_ award: Award) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 14) {
+                Text(award.emoji).font(.system(size: 52))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(award.name).font(.largeTitle.bold())
+                    Text(award.goesTo).font(.title3).foregroundStyle(.secondary)
+                }
+            }
+            if let winner = award.winner(in: [board]) {
+                Label {
+                    Text(winner.label + (winner.detail.map { " · \($0)" } ?? "") + " · " + format(winner.value))
+                } icon: {
+                    Image(systemName: "trophy.fill").foregroundStyle(.yellow)
+                }
+                .font(.title2.weight(.semibold))
+                .padding(.top, 4)
+            } else {
+                Text("No winner yet").font(.title2).foregroundStyle(.secondary)
+            }
+            Text("\(board.title): \(board.blurb)").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var chart: some View {
+        Chart(charted, id: \.entry.id) { item in
+            BarMark(
+                x: .value("Value", item.entry.value),
+                y: .value("Name", "\(item.rank). \(item.entry.label)"),
+                height: .fixed(18)
+            )
+            .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4))
+            .foregroundStyle(Color.accentColor)
+            .annotation(position: .trailing, spacing: 6) {
+                Text(format(item.entry.value))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .chartXAxis {
+            AxisMarks { _ in
+                AxisGridLine().foregroundStyle(Color.secondary.opacity(0.3))
+                AxisValueLabel().foregroundStyle(Color.secondary)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(preset: .extended, position: .leading) { _ in
+                AxisValueLabel(horizontalSpacing: 8).font(.callout).foregroundStyle(Color.primary)
+            }
+        }
+        .frame(height: CGFloat(charted.count) * 28 + 30)
+    }
+
+    private var rankedList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Full ranking").font(.headline).padding(.bottom, 8)
+            ForEach(ranked, id: \.entry.id) { item in
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(item.rank).")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.entry.label)
+                        if let detail = item.entry.detail, !detail.isEmpty {
+                            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                    Spacer()
+                    Text(format(item.entry.value)).monospacedDigit()
+                }
+                .padding(.vertical, 6)
+                Divider()
+            }
+        }
+    }
+
+    private func format(_ value: Double) -> String {
+        value == value.rounded() ? Int(value).formatted() : value.formatted(.number.precision(.fractionLength(1)))
+    }
+}
+
+#Preview {
+    LeaderboardView(board: Leaderboard(
+        id: "messages", title: "Messages sent", blurb: "Who talked the most (and the least).", category: .activity,
+        entries: [
+            .init(id: "1", label: "Alice", value: 4210),
+            .init(id: "2", label: "Bob", value: 3120),
+            .init(id: "3", label: "Carl", value: 1904),
+            .init(id: "4", label: "Dana", value: 822),
+            .init(id: "5", label: "Eli", value: 96),
+            .init(id: "6", label: "Lurker Larry", value: 0),
+        ]))
+    .frame(width: 700, height: 700)
+}
+
+#Preview("Award") {
+    LeaderboardView(
+        board: Leaderboard(
+            id: "messagesTenPlus", title: "Messages sent (10+ club)",
+            blurb: "Message counts, leaving out people who barely posted. (min. 10 messages)", category: .activity,
+            entries: [
+                .init(id: "1", label: "Alice", value: 4210),
+                .init(id: "2", label: "Bob", value: 3120),
+                .init(id: "3", label: "Carl", value: 1904),
+                .init(id: "4", label: "Dana", value: 96),
+                .init(id: "5", label: "Quiet Quinn", value: 12),
+            ]),
+        award: Award.all.first { $0.id == "ghost" })
+    .frame(width: 700, height: 700)
+}

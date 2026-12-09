@@ -1,0 +1,173 @@
+import Foundation
+
+nonisolated protocol HTTPTransport: Sendable {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse)
+}
+
+nonisolated struct URLSessionTransport: HTTPTransport {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await URLSession.shared.data(for: request)
+    }
+}
+
+nonisolated enum DiscordError: Error, Equatable, LocalizedError {
+    case http(status: Int, message: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .http(401, _): "Discord rejected the bot token. Double-check it and try again."
+        case let .http(status, message): "Discord returned \(status): \(message)"
+        }
+    }
+}
+
+/// A small read-only Discord REST client that waits out rate limits instead of failing.
+nonisolated final class DiscordClient: Sendable {
+    private let token: String
+    private let transport: HTTPTransport
+    private let sleep: @Sendable (Double) async throws -> Void
+    private let baseURL = URL(string: "https://discord.com")!
+
+    init(token: String,
+         transport: HTTPTransport = URLSessionTransport(),
+         sleep: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+        self.token = token
+        self.transport = transport
+        self.sleep = sleep
+    }
+
+    // MARK: Endpoints
+
+    func guilds() async throws -> [DiscordGuild] {
+        try await get("users/@me/guilds")
+    }
+
+    func channels(guildID: String) async throws -> [DiscordChannel] {
+        try await get("guilds/\(guildID)/channels")
+    }
+
+    func activeThreads(guildID: String) async throws -> [DiscordChannel] {
+        let list: DiscordThreadList = try await get("guilds/\(guildID)/threads/active")
+        return list.threads
+    }
+
+    /// Public archived threads in `channelID` that were archived on or after `since`.
+    func archivedPublicThreads(channelID: String, since: Date) async throws -> [DiscordChannel] {
+        var threads: [DiscordChannel] = []
+        var before: String?
+        while true {
+            var query = [URLQueryItem(name: "limit", value: "100")]
+            if let before { query.append(URLQueryItem(name: "before", value: before)) }
+            let list: DiscordThreadList = try await get("channels/\(channelID)/threads/archived/public", query: query)
+            // Threads come back most-recently-archived first, so stop once they predate the range.
+            for thread in list.threads {
+                guard let stamp = thread.threadMetadata?.archiveTimestamp, let date = Self.parseDate(stamp) else {
+                    threads.append(thread)
+                    continue
+                }
+                if date < since { return threads }
+                threads.append(thread)
+            }
+            guard list.hasMore == true, let last = list.threads.last?.threadMetadata?.archiveTimestamp else { return threads }
+            before = last
+        }
+    }
+
+    func members(guildID: String) async throws -> [DiscordMember] {
+        var members: [DiscordMember] = []
+        var after = "0"
+        while true {
+            let page: [DiscordMember] = try await get("guilds/\(guildID)/members",
+                                                      query: [.init(name: "limit", value: "1000"), .init(name: "after", value: after)])
+            members += page
+            guard page.count == 1000, let last = page.last?.user.id else { return members }
+            after = last
+        }
+    }
+
+    /// Delivers messages from `start` up to (not including) `end`, oldest first, one page at a time.
+    func messages(channelID: String, from start: Date, to end: Date,
+                  onPage: ([DiscordMessage]) async throws -> Void) async throws {
+        var after = Snowflake.id(for: start)
+        let endID = UInt64(Snowflake.id(for: end)) ?? .max
+        while true {
+            let page: [DiscordMessage] = try await get("channels/\(channelID)/messages",
+                                                       query: [.init(name: "after", value: after), .init(name: "limit", value: "100")])
+            let ascending = page.sorted { (UInt64($0.id) ?? 0) < (UInt64($1.id) ?? 0) }
+            let inRange = ascending.filter { (UInt64($0.id) ?? 0) < endID }
+            if !inRange.isEmpty { try await onPage(inRange) }
+            guard page.count == 100, inRange.count == ascending.count, let last = ascending.last else { return }
+            after = last.id
+        }
+    }
+
+    /// Everyone who reacted to a message with one emoji.
+    func reactors(channelID: String, messageID: String, emojiKey: String) async throws -> [DiscordUser] {
+        let encoded = emojiKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ":_-"))) ?? emojiKey
+        var users: [DiscordUser] = []
+        var after: String?
+        while true {
+            var query = [URLQueryItem(name: "limit", value: "100")]
+            if let after { query.append(URLQueryItem(name: "after", value: after)) }
+            let page: [DiscordUser] = try await get("channels/\(channelID)/messages/\(messageID)/reactions/\(encoded)", query: query)
+            users += page
+            guard page.count == 100, let last = page.last?.id else { return users }
+            after = last
+        }
+    }
+
+    // MARK: Plumbing
+
+    /// `path` must already be percent-encoded.
+    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        components.percentEncodedPath = "/api/v10/" + path
+        if !query.isEmpty { components.queryItems = query }
+        var request = URLRequest(url: components.url!)
+        request.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("DiscordBot (https://github.com, 1.0) DiscordRecapBot", forHTTPHeaderField: "User-Agent")
+
+        var transientFailures = 0
+        while true {
+            let data: Data
+            let http: HTTPURLResponse
+            do {
+                let (body, response) = try await transport.data(for: request)
+                guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                data = body
+                http = response
+            } catch let error as URLError where transientFailures < 3 {
+                transientFailures += 1
+                _ = error
+                try await sleep(2)
+                continue
+            }
+
+            let errorBody = try? JSONDecoder.discord.decode(DiscordErrorBody.self, from: data)
+            switch http.statusCode {
+            case 200..<300:
+                if http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0",
+                   let resetAfter = http.value(forHTTPHeaderField: "X-RateLimit-Reset-After").flatMap(Double.init) {
+                    try await sleep(resetAfter)
+                }
+                return try JSONDecoder.discord.decode(T.self, from: data)
+            case 429:
+                let wait = errorBody?.retryAfter ?? http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 1
+                try await sleep(wait)
+            case 500..<600 where transientFailures < 3:
+                transientFailures += 1
+                try await sleep(2)
+            default:
+                throw DiscordError.http(status: http.statusCode, message: errorBody?.message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+            }
+        }
+    }
+
+    static func parseDate(_ string: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: string) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: string)
+    }
+}

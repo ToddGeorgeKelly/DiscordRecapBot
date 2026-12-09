@@ -1,0 +1,155 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// What's selected in the sidebar: an award or one of the raw stat leaderboards.
+enum SidebarItem: Hashable {
+    case award(Award.ID)
+    case board(Leaderboard.ID)
+}
+
+struct SidebarView: View {
+    @Bindable var model: RecapModel
+    @Binding var selection: SidebarItem?
+    @State private var exportDocument: ExportDocument?
+    @State private var exportType: UTType = .commaSeparatedText
+    @State private var exportName = ""
+
+    var body: some View {
+        List(selection: $selection) {
+            Section("Connect") {
+                SecureField("Bot token", text: $model.token)
+                    .onSubmit { Task { await model.connect() } }
+                Button(model.isConnecting ? "Connecting…" : "Connect") {
+                    Task { await model.connect() }
+                }
+                .disabled(model.token.isEmpty || model.isConnecting)
+
+                if !model.guilds.isEmpty {
+                    Picker("Server", selection: $model.selectedGuildID) {
+                        ForEach(model.guilds) { guild in
+                            Text(guild.name).tag(Optional(guild.id))
+                        }
+                    }
+                    .disabled(model.isScanning)
+                }
+            }
+
+            if model.selectedGuild != nil {
+                scanSection
+            }
+
+            if let error = model.errorMessage {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if !model.boards.isEmpty {
+                Section("Awards") {
+                    ForEach(Award.all) { award in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(award.emoji)  \(award.name)")
+                            Text(award.winner(in: model.boards)?.label ?? "No winner yet")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .tag(SidebarItem.award(award.id))
+                    }
+                }
+            }
+
+            ForEach(Leaderboard.Category.allCases, id: \.self) { category in
+                let boards = model.boards.filter { $0.category == category }
+                if !boards.isEmpty {
+                    Section("Raw Stats · \(category.rawValue)") {
+                        ForEach(boards) { board in
+                            Label(board.title, systemImage: symbol(for: category)).tag(SidebarItem.board(board.id))
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Year in Review")
+        .toolbar {
+            if let archive = model.archive {
+                Menu("Export", systemImage: "square.and.arrow.up") {
+                    Button("Leaderboards (CSV)…") {
+                        export(Data(CSVExport.csv(for: model.boards).utf8), type: .commaSeparatedText,
+                               name: "\(archive.guildName) 2026 Leaderboards")
+                    }
+                    Button("Raw data (JSON)…") {
+                        let encoder = JSONEncoder()
+                        encoder.dateEncodingStrategy = .iso8601
+                        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                        if let data = try? encoder.encode(archive) {
+                            export(data, type: .json, name: "\(archive.guildName) 2026 Raw Data")
+                        }
+                    }
+                }
+            }
+        }
+        .fileExporter(isPresented: Binding(get: { exportDocument != nil }, set: { if !$0 { exportDocument = nil } }),
+                      document: exportDocument, contentType: exportType, defaultFilename: exportName) { _ in }
+    }
+
+    @ViewBuilder
+    private var scanSection: some View {
+        Section("Scan 2026") {
+            if let progress = model.progress {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: Double(progress.channelsDone), total: Double(max(progress.channelsTotal, 1)))
+                    Text("#\(progress.channelName)")
+                        .font(.callout.weight(.medium))
+                    Text("Channel \(progress.channelsDone + 1) of \(progress.channelsTotal) · \(progress.messagesCollected.formatted()) messages")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Stop (progress is saved)", role: .cancel) { model.cancelScan() }
+            } else if model.isScanning {
+                ProgressView("Finding channels…")
+            } else {
+                Toggle("Track who reacted (slower)", isOn: $model.includeReactors)
+                    .help("Needed for 'Reactions given'. Costs one extra request per emoji per message.")
+                Button(scanButtonTitle) { model.startScan() }
+                    .buttonStyle(.borderedProminent)
+                if model.archive != nil {
+                    Button("Start Over", role: .destructive) { model.startOver() }
+                }
+            }
+
+            if let archive = model.archive {
+                let done = archive.channels.filter { $0.status == .complete }.count
+                let blocked = archive.channels.filter { $0.status == .noAccess }.count
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(archive.messages.count.formatted()) messages from \(archive.users.count) people")
+                    Text("\(done) of \(archive.channels.count) channels scanned" + (blocked > 0 ? " · \(blocked) not readable" : ""))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private var scanButtonTitle: String {
+        guard let archive = model.archive else { return "Scan Server" }
+        return archive.channels.contains { $0.status == .pending } ? "Resume Scan" : "Rescan New Channels"
+    }
+
+    private func export(_ data: Data, type: UTType, name: String) {
+        exportType = type
+        exportName = name
+        exportDocument = ExportDocument(data: data)
+    }
+
+    private func symbol(for category: Leaderboard.Category) -> String {
+        switch category {
+        case .activity: "bubble.left.and.bubble.right"
+        case .reactions: "face.smiling"
+        case .style: "textformat"
+        case .timing: "clock"
+        case .pairs: "person.2"
+        case .server: "server.rack"
+        }
+    }
+}

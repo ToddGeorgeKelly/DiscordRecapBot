@@ -1,0 +1,128 @@
+import Foundation
+
+// Just the parts of Discord's API objects this app needs.
+// Keys are decoded with `.convertFromSnakeCase`, so `global_name` becomes `globalName`.
+
+nonisolated struct DiscordUser: Decodable, Sendable {
+    var id: String
+    var username: String
+    var globalName: String?
+    var bot: Bool?
+
+    var displayName: String { globalName ?? username }
+}
+
+nonisolated struct DiscordGuild: Decodable, Sendable, Identifiable, Hashable {
+    var id: String
+    var name: String
+}
+
+nonisolated struct DiscordMember: Decodable, Sendable {
+    var user: DiscordUser
+    var nick: String?
+}
+
+nonisolated struct DiscordChannel: Decodable, Sendable {
+    struct ThreadMetadata: Decodable, Sendable {
+        var archiveTimestamp: String
+    }
+
+    var id: String
+    var name: String?
+    var type: Int
+    var parentId: String?
+    var threadMetadata: ThreadMetadata?
+
+    /// Text-like channels whose message history can be read directly
+    /// (text, voice text chat, announcement, threads, stage).
+    var hasMessages: Bool { [0, 2, 5, 10, 11, 12, 13].contains(type) }
+    /// Channels that can contain threads (text, announcement, forum, media).
+    var hasThreads: Bool { [0, 5, 15, 16].contains(type) }
+}
+
+nonisolated struct DiscordThreadList: Decodable, Sendable {
+    var threads: [DiscordChannel]
+    var hasMore: Bool?
+}
+
+nonisolated struct DiscordMessage: Decodable, Sendable {
+    /// `referenced_message` is a full message; only its author matters here.
+    struct ReferencedMessage: Decodable, Sendable {
+        var author: DiscordUser
+    }
+
+    struct Reaction: Decodable, Sendable {
+        struct Emoji: Decodable, Sendable {
+            var id: String?
+            var name: String?
+        }
+        var count: Int
+        var emoji: Emoji
+    }
+
+    /// Matches any JSON object; used where only the count matters.
+    struct Anything: Decodable, Sendable {}
+
+    struct Attachment: Decodable, Sendable {
+        var filename: String?
+        var contentType: String?
+    }
+
+    struct Embed: Decodable, Sendable {
+        var type: String?
+        var url: String?
+    }
+
+    var id: String
+    var channelId: String
+    var author: DiscordUser
+    var content: String
+    var editedTimestamp: String?
+    var pinned: Bool?
+    var mentions: [DiscordUser]?
+    var attachments: [Attachment]?
+    var embeds: [Embed]?
+    var stickerItems: [Anything]?
+    var reactions: [Reaction]?
+    var referencedMessage: ReferencedMessage?
+}
+
+nonisolated struct DiscordErrorBody: Decodable, Sendable {
+    var message: String?
+    var retryAfter: Double?
+}
+
+nonisolated extension JSONDecoder {
+    static var discord: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }
+}
+
+nonisolated extension ArchivedMessage {
+    init(_ message: DiscordMessage) {
+        self.init(
+            id: message.id,
+            channelID: message.channelId,
+            authorID: message.author.id,
+            timestamp: Snowflake.date(from: message.id) ?? .distantPast,
+            content: message.content,
+            attachmentCount: message.attachments?.count ?? 0,
+            stickerCount: message.stickerItems?.count ?? 0,
+            mentionedUserIDs: message.mentions?.map(\.id) ?? [],
+            replyToAuthorID: message.referencedMessage?.author.id,
+            isEdited: message.editedTimestamp != nil,
+            isPinned: message.pinned ?? false,
+            reactions: (message.reactions ?? []).map { reaction in
+                let name = reaction.emoji.name ?? "?"
+                if let id = reaction.emoji.id {
+                    return ArchivedReaction(emoji: ":\(name):", emojiKey: "\(name):\(id)", count: reaction.count, userIDs: nil)
+                }
+                return ArchivedReaction(emoji: name, emojiKey: name, count: reaction.count, userIDs: nil)
+            },
+            attachments: (message.attachments ?? []).map { ArchivedAttachment(filename: $0.filename ?? "", contentType: $0.contentType) },
+            embeds: (message.embeds ?? []).map { ArchivedEmbed(type: $0.type, url: $0.url) }
+        )
+    }
+}

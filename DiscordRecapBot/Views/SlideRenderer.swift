@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Draws a stage slide as a 1920×1080 PNG to post in the show channel: the stage as it stands in `session`,
+/// Draws a stage slide as a 1920×1080 PNG to post in the post channel: the stage as it stands in `session`,
 /// fully settled (no drumroll, confetti, or controls), with cached avatars and initials for the rest.
 enum SlideRenderer {
     static func png(of session: ShowSession, serverName: String, avatars: StageAvatars) async -> Data? {

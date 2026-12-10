@@ -93,7 +93,7 @@ nonisolated struct ShowSession: Sendable {
         return show.name(of: pick)
     }
 
-    /// Chat messages read from the show channel for `awardID`, oldest first. Ignored unless that award is still taking
+    /// Chat messages read from the vote channel for `awardID`, oldest first. Ignored unless that award is still taking
     /// predictions. Returns how many counted.
     @discardableResult
     mutating func receive(_ messages: [ChatMessage], for awardID: String) -> Int {

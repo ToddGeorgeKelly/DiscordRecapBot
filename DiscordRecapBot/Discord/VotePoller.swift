@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// A chat message from the show channel, read as a possible vote.
+/// A chat message from the vote channel, read as a possible vote.
 nonisolated struct ChatMessage: Equatable, Sendable {
     var id: String
     var authorID: String
@@ -11,7 +11,7 @@ nonisolated struct ChatMessage: Equatable, Sendable {
     var date: Date
 }
 
-/// Reads the show channel every couple of seconds while one award takes predictions, handing new messages to the show
+/// Reads the vote channel every couple of seconds while one award takes predictions, handing new messages to the show
 /// oldest first. Starts from the moment the tile opened, then from the newest message seen. Errors back off and retry.
 @Observable
 final class VotePoller {
@@ -163,7 +163,7 @@ final class VotePoller {
         }
         let text = switch error {
         case DiscordError.http(403, _): "Can't read \(channel) — the bot needs View Channel + Read Message History there"
-        case DiscordError.http(404, _): "Can't find \(channel) — pick the show channel again"
+        case DiscordError.http(404, _): "Can't find \(channel) — pick the vote channel again"
         case DiscordError.http(401, _): "Discord rejected the bot token — check it on the scan page"
         case is URLError: "Can't reach Discord — trying again"
         default: "\(error.localizedDescription) — trying again"

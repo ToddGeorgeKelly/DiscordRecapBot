@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The host's control page for one server's awards show: opens the stage, drives it, reads votes from the show channel,
-/// and takes predictions typed in by hand.
+/// The host's control page for one server's awards show: opens the stage, drives it, reads votes from the vote channel,
+/// posts slides to the post channel, and takes predictions typed in by hand.
 struct AwardShowHostView: View {
     let model: RecapModel
     let guildID: String
@@ -30,7 +30,9 @@ struct AwardShowHostView: View {
                             .buttonStyle(.borderedProminent)
                         hostPicker
                             .frame(width: 320)
-                        channelPicker
+                        voteChannelPicker
+                            .frame(width: 320)
+                        postChannelPicker
                             .frame(width: 320)
                     }
                 }
@@ -57,9 +59,10 @@ struct AwardShowHostView: View {
                     Button("Restart Show…", role: .destructive) { confirmingRestart = true }
                 }
                 hostPicker
-                channelPicker
+                voteChannelPicker
                 chatVotesStatus
-                postingPicker
+                postChannelPicker
+                postingControls
                 slidePostsStatus
             } footer: {
                 Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
@@ -131,9 +134,16 @@ struct AwardShowHostView: View {
                        hostID: model.showHostID(guildID: guildID)) { model.setShowHostID($0, guildID: guildID) }
     }
 
-    private var channelPicker: some View {
-        ShowChannelPicker(channels: model.results[guildID]?.archive.channels ?? [],
-                          channelID: model.showChannelID(guildID: guildID)) { model.setShowChannelID($0, guildID: guildID) }
+    private var voteChannelPicker: some View {
+        ShowChannelPicker(title: "Vote channel", noneTitle: "None (type predictions in by hand)",
+                          channels: model.results[guildID]?.archive.channels ?? [],
+                          channelID: model.voteChannelID(guildID: guildID)) { model.setVoteChannelID($0, guildID: guildID) }
+    }
+
+    private var postChannelPicker: some View {
+        ShowChannelPicker(title: "Post channel", noneTitle: "None (don't post slides)",
+                          channels: model.results[guildID]?.archive.channels ?? [],
+                          channelID: model.postChannelID(guildID: guildID)) { model.setPostChannelID($0, guildID: guildID) }
     }
 
     @ViewBuilder private var chatVotesStatus: some View {
@@ -146,17 +156,17 @@ struct AwardShowHostView: View {
                         Text(note).font(.caption).foregroundStyle(.orange)
                     }
                 }
-            } else if let channelID = model.showChannelID(guildID: guildID) {
+            } else if let channelID = model.voteChannelID(guildID: guildID) {
                 Text(model.token.isEmpty ? "Connect with the bot token to read votes from chat"
                      : "Votes are read from #\(model.channelName(channelID, guildID: guildID)) while an award takes predictions")
                     .foregroundStyle(.secondary)
             } else {
-                Text("Pick a show channel to read votes from chat").foregroundStyle(.secondary)
+                Text("Pick a vote channel to read votes from chat").foregroundStyle(.secondary)
             }
         }
     }
 
-    /// Asks before a slide goes to the show channel. Only ever on the host page, never on the streamed stage.
+    /// Asks before a slide goes to the post channel. Only ever on the host page, never on the streamed stage.
     private func slidePrompt(_ post: SlidePost, waiting: Int) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
@@ -181,12 +191,19 @@ struct AwardShowHostView: View {
         }
     }
 
-    private var postingPicker: some View {
-        Picker("Post slides to chat", selection: Binding(get: { model.postingPolicy(guildID: guildID) },
-                                                         set: { model.setPostingPolicy($0, guildID: guildID) })) {
-            ForEach(PostingPolicy.allCases, id: \.self) { policy in
-                Text(policy.title).tag(policy)
+    private var postingControls: some View {
+        HStack {
+            Picker("Post slides to chat", selection: Binding(get: { model.postingPolicy(guildID: guildID) },
+                                                             set: { model.setPostingPolicy($0, guildID: guildID) })) {
+                ForEach(PostingPolicy.allCases, id: \.self) { policy in
+                    Text(policy.title).tag(policy)
+                }
             }
+            let paused = model.isPostingPaused(guildID: guildID)
+            Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                model.setPostingPaused(!paused, guildID: guildID)
+            }
+            .help(paused ? "Post (or ask about) the slides held by the pause, in order" : "Hold slides in the queue without asking or posting")
         }
     }
 
@@ -200,13 +217,14 @@ struct AwardShowHostView: View {
                         Button("Retry", systemImage: "arrow.clockwise") { poster.retry() }
                     }
                 }
-            } else if let channelID = model.showChannelID(guildID: guildID) {
+            } else if let channelID = model.postChannelID(guildID: guildID) {
                 Text(model.token.isEmpty ? "Connect with the bot token to post slides"
                      : model.postingPolicy(guildID: guildID) == .never ? "Off"
+                     : model.isPostingPaused(guildID: guildID) ? "Paused · 0 waiting"
                      : "Slides go to #\(model.channelName(channelID, guildID: guildID)) (needs Send Messages + Attach Files)")
                     .foregroundStyle(.secondary)
             } else {
-                Text("Pick a show channel to post slides").foregroundStyle(.secondary)
+                Text("Pick a post channel to post slides").foregroundStyle(.secondary)
             }
         }
     }
@@ -284,9 +302,12 @@ struct AwardShowHostView: View {
     }
 }
 
-/// The text channel the show runs in, whose messages are read as votes. Lists the archive's channels; a channel made
-/// after the last scan can be pasted in by ID.
+/// A text channel for the show: the vote channel, whose messages are read as votes, or the post channel, where slides go.
+/// Lists the archive's channels; a channel made after the last scan can be pasted in by ID.
 struct ShowChannelPicker: View {
+    let title: String
+    /// The None choice, saying what None means here.
+    let noneTitle: String
     let channels: [ArchivedChannel]
     let channelID: String?
     let onChange: (String?) -> Void
@@ -301,13 +322,13 @@ struct ShowChannelPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("Show channel", selection: Binding(
+            Picker(title, selection: Binding(
                 get: { typingID ? Self.otherTag : channelID ?? "" },
                 set: { tag in
                     typingID = tag == Self.otherTag
                     if !typingID { onChange(tag.isEmpty ? nil : tag) }
                 })) {
-                Text("None (type predictions in by hand)").tag("")
+                Text(noneTitle).tag("")
                 ForEach(sorted) { channel in
                     Text("#\(channel.name)").tag(channel.id)
                 }

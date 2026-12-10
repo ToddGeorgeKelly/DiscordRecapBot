@@ -1,10 +1,11 @@
 import Foundation
 import Observation
 
-/// Posts stage slides to the show channel, one at a time in the order they went up. In Ask each time mode each slide
+/// Posts stage slides to the post channel, one at a time in the order they went up. In Ask each time mode each slide
 /// waits for the host's say-so first. Each slide is drawn only once the live stage has settled, so drawing it never
 /// stutters an animation. A failed post is reported and skipped; the next one still goes. A post that may or may not
 /// have gone through (a Discord server error or a dropped connection) is never re-sent by itself; the host can Retry it.
+/// The host can pause posting: slides keep queueing, unasked and unsent, until they resume. A post already on its way finishes.
 @Observable
 final class SlidePoster {
     /// Draws a post's slide as PNG bytes; nil when it can't be drawn.
@@ -43,16 +44,20 @@ final class SlidePoster {
     /// The post the host is being asked about.
     var prompt: SlidePost? { queue.prompt }
 
-    /// The host page's line: the latest post, plus a failed one waiting for Retry.
+    /// Whether posting is paused.
+    var isPaused: Bool { queue.isPaused }
+
+    /// The host page's line: the latest post (or the pause), plus a failed one waiting for Retry.
     var status: Status? {
-        guard let retryable else { return latest }
-        guard let latest, !latest.isProblem || latest.text != retryable.text else {
+        let current = isPaused ? Status(text: "Paused · \(queue.unsent + retries.count) waiting", isProblem: false) : latest
+        guard let retryable else { return current }
+        guard let current, !current.isProblem || current.text != retryable.text else {
             return Status(text: retryable.text, isProblem: true, canRetry: true)
         }
-        return Status(text: "\(latest.text). \(retryable.text)", isProblem: true, canRetry: true)
+        return Status(text: "\(current.text). \(retryable.text)", isProblem: true, canRetry: true)
     }
 
-    /// A slide just went up on stage in `channelID`.
+    /// A slide just went up on stage; it's posted to `channelID`.
     func add(_ slide: Slide, session: ShowSession, channelID: String, channelName: String, policy: PostingPolicy) {
         queue.add(slide, session: session, channelID: channelID, channelName: channelName, policy: policy)
         for post in queue.waiting + queue.ready where shownAt[post.id] == nil { shownAt[post.id] = .now }
@@ -70,6 +75,23 @@ final class SlidePoster {
     func apply(_ policy: PostingPolicy) {
         queue.apply(policy)
         startIfNeeded()
+    }
+
+    /// Holds every slide until `resume()`. A post already on its way finishes.
+    func pause() {
+        queue.isPaused = true
+    }
+
+    /// Posts (or asks about) everything held by the pause, in order.
+    func resume() {
+        queue.isPaused = false
+        startIfNeeded()
+    }
+
+    /// The host picked another post channel: slides not yet sent go there. Nil (None) drops them.
+    /// A failed post offered for Retry stays with the channel it may already have reached.
+    func setChannel(id: String?, name: String) {
+        queue.retarget(channelID: id, channelName: name)
     }
 
     /// Sends the post that failed with a server error once more, using the slide already drawn.
@@ -96,14 +118,14 @@ final class SlidePoster {
     }
 
     private func startIfNeeded() {
-        guard task == nil, !queue.ready.isEmpty || !retries.isEmpty else { return }
+        guard task == nil, !isPaused, !queue.ready.isEmpty || !retries.isEmpty else { return }
         task = Task { await run() }
     }
 
     private func run() async {
         defer { task = nil }
         while !Task.isCancelled {
-            if !retries.isEmpty {
+            if !isPaused, !retries.isEmpty {
                 let (post, png) = retries.removeFirst()
                 await upload(post, png: png)
                 continue
@@ -154,7 +176,7 @@ final class SlidePoster {
         case DiscordError.http(413, _): "the image is too big for Discord"
         case DiscordError.http(_, let message) where message.localizedCaseInsensitiveContains("entity too large"):
             "the image is too big for Discord"
-        case DiscordError.http(404, _): "can't find #\(channelName) — pick the show channel again"
+        case DiscordError.http(404, _): "can't find #\(channelName) — pick the post channel again"
         case DiscordError.http(401, _): "Discord rejected the bot token — check it on the scan page"
         case DiscordError.http(500..<600, _): "Discord had a hiccup"
         case is URLError: "can't reach Discord"

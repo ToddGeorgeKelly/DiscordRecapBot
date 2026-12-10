@@ -1,6 +1,6 @@
 import Foundation
 
-/// Whether the bot posts each stage slide to the show channel. Saved per server.
+/// Whether the bot posts each stage slide to the post channel. Saved per server.
 nonisolated enum PostingPolicy: String, CaseIterable, Sendable {
     case ask, always, never
 
@@ -13,7 +13,7 @@ nonisolated enum PostingPolicy: String, CaseIterable, Sendable {
     }
 }
 
-/// A stage moment worth posting to the show channel as an image.
+/// A stage moment worth posting to the post channel as an image.
 nonisolated enum Slide: Hashable, Sendable {
     /// An award opens for predictions.
     case awardOpened(String)
@@ -61,14 +61,15 @@ nonisolated enum Slide: Hashable, Sendable {
     }
 }
 
-/// One slide on its way to the show channel, with the show as it stood when the slide went up.
+/// One slide on its way to the post channel, with the show as it stood when the slide went up.
 nonisolated struct SlidePost: Identifiable, Sendable {
     let id: Int
     let slide: Slide
     /// The show at the moment the slide went up; this is what gets drawn.
     let session: ShowSession
-    let channelID: String
-    let channelName: String
+    /// Where it goes; changes if the host picks another post channel before it's sent.
+    var channelID: String
+    var channelName: String
 
     private var tile: AwardShow.Tile? { slide.awardID.flatMap(session.show.tile) }
     private var haiku: Haiku.Found? {
@@ -119,6 +120,7 @@ nonisolated struct SlidePost: Identifiable, Sendable {
 
 /// The slides waiting on the host (in Ask each time mode) and the ones cleared to post, in the order they went up.
 /// Each slide is offered once; running an award again makes its slides new, and a new reveal makes the scoreboard new.
+/// While paused, nothing is asked about or handed out to send; slides keep queueing and go in order on resume.
 nonisolated struct SlideQueue: Sendable {
     enum Decision: Sendable {
         case post, skip, alwaysPost, neverPost
@@ -131,9 +133,14 @@ nonisolated struct SlideQueue: Sendable {
     /// Slides already offered, so they aren't offered twice.
     private var offered: Set<Slide> = []
     private var nextID = 0
+    /// Holds every post until the host resumes.
+    var isPaused = false
 
-    /// The post the host is being asked about.
-    var prompt: SlidePost? { waiting.first }
+    /// The post the host is being asked about. Nil while paused.
+    var prompt: SlidePost? { isPaused ? nil : waiting.first }
+
+    /// Posts not yet sent, asked about or cleared.
+    var unsent: Int { waiting.count + ready.count }
 
     /// A slide just went up on stage. The setting decides whether it's dropped, posted, or asked about.
     mutating func add(_ slide: Slide, session: ShowSession, channelID: String, channelName: String, policy: PostingPolicy) {
@@ -142,8 +149,9 @@ nonisolated struct SlideQueue: Sendable {
             // Run again after its reveal: a fresh round.
             offered.subtract([.awardOpened(id), .awardRevealed(id)])
         case .awardRevealed(let id):
-            // An announcement nobody answered is pointless now, and the scoreboard has changed.
+            // An announcement nobody answered, or one held by a pause, is pointless now, and the scoreboard has changed.
             waiting.removeAll { $0.slide == .awardOpened(id) }
+            if isPaused { ready.removeAll { $0.slide == .awardOpened(id) } }
             offered.remove(.scoreboard)
         default: break
         }
@@ -178,17 +186,40 @@ nonisolated struct SlideQueue: Sendable {
     }
 
     /// The setting changed: Always posts everything waiting, Never drops it, Ask leaves it waiting.
+    /// Ask while paused also asks about the posts held by the pause.
     mutating func apply(_ policy: PostingPolicy) {
         switch policy {
-        case .ask: return
+        case .ask:
+            if isPaused {
+                waiting = ready + waiting
+                ready = []
+            }
+            return
         case .always: ready += waiting
         case .never: break
         }
         waiting = []
     }
 
-    /// The next post to send, oldest first.
+    /// The next post to send, oldest first. Nil while paused.
     mutating func takeReady() -> SlidePost? {
-        ready.isEmpty ? nil : ready.removeFirst()
+        isPaused || ready.isEmpty ? nil : ready.removeFirst()
+    }
+
+    /// The host picked another post channel: every unsent post goes there instead. Nil (None) drops them.
+    mutating func retarget(channelID: String?, channelName: String) {
+        guard let channelID else {
+            waiting = []
+            ready = []
+            return
+        }
+        for index in waiting.indices {
+            waiting[index].channelID = channelID
+            waiting[index].channelName = channelName
+        }
+        for index in ready.indices {
+            ready[index].channelID = channelID
+            ready[index].channelName = channelName
+        }
     }
 }

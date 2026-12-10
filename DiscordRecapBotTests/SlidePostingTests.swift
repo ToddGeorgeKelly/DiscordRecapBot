@@ -204,4 +204,70 @@ struct SlidePostingTests {
         add(.scoreboard, to: &queue)
         #expect(queue.prompt?.slide == .scoreboard)
     }
+
+    // MARK: Pause
+
+    @Test func pausingHidesThePromptAndHoldsClearedPosts() {
+        var queue = SlideQueue()
+        add(.awardOpened("yapper"), to: &queue)
+        queue.isPaused = true
+        #expect(queue.prompt == nil)
+        add(.awardOpened("weekend"), to: &queue)
+        add(.haiku("h1"), to: &queue, policy: .always)
+        #expect(queue.prompt == nil)
+        #expect(queue.takeReady() == nil)
+        #expect(queue.unsent == 3)
+
+        queue.isPaused = false
+        #expect(queue.prompt?.slide == .awardOpened("yapper"))
+        #expect(queue.takeReady()?.slide == .haiku("h1"))
+        queue.decide(.post)
+        queue.decide(.post)
+        #expect(queue.takeReady()?.slide == .awardOpened("yapper"))
+        #expect(queue.takeReady()?.slide == .awardOpened("weekend"))
+        #expect(queue.unsent == 0)
+    }
+
+    @Test func aRevealDropsItsHeldAnnouncementWhilePaused() {
+        var queue = SlideQueue()
+        queue.isPaused = true
+        add(.awardOpened("yapper"), to: &queue, policy: .always)
+        add(.awardRevealed("yapper"), to: &queue, policy: .always)
+        queue.isPaused = false
+        #expect(queue.takeReady()?.slide == .awardRevealed("yapper"))
+        #expect(queue.takeReady() == nil)
+    }
+
+    @Test func switchingToAskWhilePausedAsksAboutEverythingUnsentInOrder() {
+        var queue = SlideQueue()
+        queue.isPaused = true
+        add(.awardOpened("yapper"), to: &queue, policy: .always)
+        add(.awardOpened("weekend"), to: &queue, policy: .ask)
+        queue.apply(.ask)
+        queue.isPaused = false
+        #expect(queue.takeReady() == nil)
+        #expect(queue.waiting.map(\.slide) == [.awardOpened("yapper"), .awardOpened("weekend")])
+    }
+
+    // MARK: Post channel
+
+    @Test func changingThePostChannelMovesEveryUnsentPost() {
+        var queue = SlideQueue()
+        add(.awardOpened("yapper"), to: &queue)
+        add(.haiku("h1"), to: &queue, policy: .always)
+        queue.retarget(channelID: "c2", channelName: "announcements")
+        #expect(queue.prompt?.prompt == "Post the “Certified Yapper” announcement slide to #announcements?")
+        let ready = queue.takeReady()
+        #expect(ready?.channelID == "c2")
+        #expect(ready?.channelName == "announcements")
+    }
+
+    @Test func clearingThePostChannelDropsEveryUnsentPost() {
+        var queue = SlideQueue()
+        add(.awardOpened("yapper"), to: &queue)
+        add(.haiku("h1"), to: &queue, policy: .always)
+        queue.retarget(channelID: nil, channelName: "")
+        #expect(queue.prompt == nil)
+        #expect(queue.takeReady() == nil)
+    }
 }

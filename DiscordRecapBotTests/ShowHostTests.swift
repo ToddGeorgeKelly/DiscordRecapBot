@@ -47,14 +47,40 @@ struct ShowHostTests {
         #expect(show.voters.map(\.id).contains("carl") == false)
     }
 
-    @Test func savesEachServersShowChannel() throws {
-        #expect(store.showChannelID(guildID: "g1") == nil)
+    @Test func savesEachServersVoteChannel() throws {
+        #expect(store.voteChannelID(guildID: "g1") == nil)
 
-        try store.saveShowChannelID("c9", guildID: "g1")
+        try store.saveVoteChannelID("c9", guildID: "g1")
 
-        #expect(store.showChannelID(guildID: "g1") == "c9")
-        #expect(store.showChannelID(guildID: "g2") == nil)
-        try store.saveShowChannelID(nil, guildID: "g1")
-        #expect(store.showChannelID(guildID: "g1") == nil)
+        #expect(store.voteChannelID(guildID: "g1") == "c9")
+        #expect(store.voteChannelID(guildID: "g2") == nil)
+        try store.saveVoteChannelID(nil, guildID: "g1")
+        #expect(store.voteChannelID(guildID: "g1") == nil)
+    }
+
+    @Test func theOldShowChannelFileIsTheVoteChannel() throws {
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        try "c9".write(to: store.directory.appending(path: "g1-show-channel.txt"), atomically: true, encoding: .utf8)
+
+        #expect(store.voteChannelID(guildID: "g1") == "c9")
+    }
+
+    @Test func slidesGoToTheVoteChannelUntilAPostChannelIsPicked() throws {
+        #expect(store.postChannelID(guildID: "g1") == nil)
+        #expect(store.savedPostChannelID(guildID: "g1") == nil)
+        try store.saveVoteChannelID("c9", guildID: "g1")
+        #expect(store.postChannelID(guildID: "g1") == "c9")
+
+        try store.savePostChannelID("c2", guildID: "g1")
+        #expect(store.postChannelID(guildID: "g1") == "c2")
+        #expect(store.savedPostChannelID(guildID: "g1") == .some("c2"))
+        #expect(store.voteChannelID(guildID: "g1") == "c9")
+        #expect(store.postChannelID(guildID: "g2") == nil)
+
+        // None is a choice of its own: no posts, even with a vote channel.
+        try store.savePostChannelID(nil, guildID: "g1")
+        #expect(store.postChannelID(guildID: "g1") == nil)
+        #expect(store.savedPostChannelID(guildID: "g1") == .some(nil))
+        #expect(store.voteChannelID(guildID: "g1") == "c9")
     }
 }

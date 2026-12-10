@@ -356,6 +356,7 @@ final class RecapModel {
         shows[guildID] = ShowSession(show: results.makeShow(hostID: showHostID(guildID: guildID) ?? ""), haikus: results.haikus)
         slidePosters[guildID]?.stop()
         slidePosters[guildID] = nil
+        pausedPosts.remove(guildID)
         syncVotePoller(guildID: guildID)
     }
 
@@ -386,8 +387,51 @@ final class RecapModel {
     private var postingPolicies: [String: PostingPolicy] = [:]
     /// Each running show's slide poster, made when its first slide goes up.
     private(set) var slidePosters: [String: SlidePoster] = [:]
+    /// Servers whose slide posts the host paused. Not saved; Restart Show clears it.
+    private var pausedPosts: Set<String> = []
+    /// Post channel picks made this session, by guild ID (nil = None). Anything else is read from disk.
+    private var postChannels: [String: String?] = [:]
 
-    /// Whether stage slides are posted to the show channel: ask each time (the default), always, or never.
+    /// The channel stage slides are posted to: the vote channel until the host picks one. Nil when there's none.
+    func postChannelID(guildID: String) -> String? {
+        postChannels[guildID] ?? store.savedPostChannelID(guildID: guildID) ?? voteChannelID(guildID: guildID)
+    }
+
+    /// Saves the post channel (nil = None). Slides not yet sent go to the new channel; None drops them.
+    func setPostChannelID(_ channelID: String?, guildID: String) {
+        let channelID = channelID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        postChannels[guildID] = .some(channelID?.isEmpty == true ? nil : channelID)
+        do {
+            try store.savePostChannelID(channelID, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the post channel: \(error.localizedDescription)"
+        }
+        retargetSlidePosts(guildID: guildID)
+    }
+
+    /// Points slides not yet sent at the current post channel.
+    private func retargetSlidePosts(guildID: String) {
+        let channelID = postChannelID(guildID: guildID)
+        slidePosters[guildID]?.setChannel(id: channelID, name: channelID.map { channelName($0, guildID: guildID) } ?? "")
+    }
+
+    /// Whether the host paused slide posts for this server's show.
+    func isPostingPaused(guildID: String) -> Bool {
+        pausedPosts.contains(guildID)
+    }
+
+    /// Pauses or resumes slide posts. While paused, slides queue without asking or posting; on resume they go in order.
+    func setPostingPaused(_ paused: Bool, guildID: String) {
+        if paused {
+            pausedPosts.insert(guildID)
+            slidePosters[guildID]?.pause()
+        } else {
+            pausedPosts.remove(guildID)
+            slidePosters[guildID]?.resume()
+        }
+    }
+
+    /// Whether stage slides are posted to the post channel: ask each time (the default), always, or never.
     func postingPolicy(guildID: String) -> PostingPolicy {
         postingPolicies[guildID] ?? store.postingPolicy(guildID: guildID)
     }
@@ -409,11 +453,12 @@ final class RecapModel {
         setPostingPolicy(policy, guildID: guildID)
     }
 
-    /// Hands slides that just went up on stage to the poster. Nothing is posted (or asked) without a show channel and a token.
+    /// Hands slides that just went up on stage to the poster. Nothing is posted (or asked) without a post channel and a token.
     private func queueSlides(_ slides: [Slide], session: ShowSession, guildID: String) {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !slides.isEmpty, let channelID = showChannelID(guildID: guildID), !token.isEmpty else { return }
+        guard !slides.isEmpty, let channelID = postChannelID(guildID: guildID), !token.isEmpty else { return }
         let poster = slidePosters[guildID] ?? makeSlidePoster(guildID: guildID, token: token)
+        if slidePosters[guildID] == nil, isPostingPaused(guildID: guildID) { poster.pause() }
         slidePosters[guildID] = poster
         for slide in slides {
             poster.add(slide, session: session, channelID: channelID, channelName: channelName(channelID, guildID: guildID),
@@ -435,27 +480,29 @@ final class RecapModel {
 
     // MARK: Reading votes from chat
 
-    /// Show channel picks made this session, by guild ID (nil = cleared). Anything else is read from disk.
-    private var showChannels: [String: String?] = [:]
+    /// Vote channel picks made this session, by guild ID (nil = cleared). Anything else is read from disk.
+    private var voteChannels: [String: String?] = [:]
     /// The running vote reader for each server whose show has an award taking predictions in a picked channel.
     private(set) var votePollers: [String: VotePoller] = [:]
 
     /// The channel whose messages are read as votes. Nil when none is picked.
-    func showChannelID(guildID: String) -> String? {
-        if let picked = showChannels[guildID] { return picked }
-        return store.showChannelID(guildID: guildID)
+    func voteChannelID(guildID: String) -> String? {
+        if let picked = voteChannels[guildID] { return picked }
+        return store.voteChannelID(guildID: guildID)
     }
 
-    /// Saves the show channel. An award taking predictions starts reading the new channel right away.
-    func setShowChannelID(_ channelID: String?, guildID: String) {
+    /// Saves the vote channel. An award taking predictions starts reading the new channel right away.
+    /// Slides follow it too while the host hasn't picked a post channel of their own.
+    func setVoteChannelID(_ channelID: String?, guildID: String) {
         let channelID = channelID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        showChannels[guildID] = .some(channelID?.isEmpty == true ? nil : channelID)
+        voteChannels[guildID] = .some(channelID?.isEmpty == true ? nil : channelID)
         do {
-            try store.saveShowChannelID(channelID, guildID: guildID)
+            try store.saveVoteChannelID(channelID, guildID: guildID)
         } catch {
-            errorMessage = "Couldn't save the show channel: \(error.localizedDescription)"
+            errorMessage = "Couldn't save the vote channel: \(error.localizedDescription)"
         }
         syncVotePoller(guildID: guildID)
+        retargetSlidePosts(guildID: guildID)
     }
 
     /// A channel's name from the server's archive, or its ID when the archive doesn't have it.
@@ -466,7 +513,7 @@ final class RecapModel {
     /// Reads chat while an award takes predictions in a picked channel, and stops otherwise.
     private func syncVotePoller(guildID: String) {
         let awardID = shows[guildID]?.show.predicting
-        let channelID = showChannelID(guildID: guildID)
+        let channelID = voteChannelID(guildID: guildID)
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if let poller = votePollers[guildID], poller.state != .stopped, poller.awardID == awardID, poller.channelID == channelID { return }
         votePollers[guildID]?.stop()

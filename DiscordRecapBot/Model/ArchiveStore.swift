@@ -149,25 +149,50 @@ nonisolated struct ArchiveStore: Sendable {
         try saveID(userID, at: showHostURL(guildID: guildID))
     }
 
-    private func showChannelURL(guildID: String) -> URL {
+    /// Named for the single show channel that came before separate vote and post channels.
+    private func voteChannelURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-show-channel.txt")
     }
 
-    /// The channel the show runs in, whose messages are read as votes. Nil when none is picked.
-    func showChannelID(guildID: String) -> String? {
-        readID(at: showChannelURL(guildID: guildID))
+    /// The channel whose messages are read as votes. Nil when none is picked.
+    func voteChannelID(guildID: String) -> String? {
+        readID(at: voteChannelURL(guildID: guildID))
     }
 
-    /// Nil or blank clears the show channel.
-    func saveShowChannelID(_ channelID: String?, guildID: String) throws {
-        try saveID(channelID, at: showChannelURL(guildID: guildID))
+    /// Nil or blank clears the vote channel.
+    func saveVoteChannelID(_ channelID: String?, guildID: String) throws {
+        try saveID(channelID, at: voteChannelURL(guildID: guildID))
+    }
+
+    private func postChannelURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-post-channel.txt")
+    }
+
+    /// Written in place of a channel ID when the host picked None, so slides don't fall back to the vote channel.
+    private static let noPostChannel = "none"
+
+    /// The post channel the host picked: nil when they never picked one, `.some(nil)` when they picked None.
+    func savedPostChannelID(guildID: String) -> String?? {
+        guard let id = readID(at: postChannelURL(guildID: guildID)) else { return nil }
+        return .some(id == Self.noPostChannel ? nil : id)
+    }
+
+    /// The channel stage slides are posted to: the vote channel until the host picks one. Nil when there's none.
+    func postChannelID(guildID: String) -> String? {
+        savedPostChannelID(guildID: guildID) ?? voteChannelID(guildID: guildID)
+    }
+
+    /// Nil or blank saves None: no slides are posted, even with a vote channel.
+    func savePostChannelID(_ channelID: String?, guildID: String) throws {
+        let id = channelID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        try saveID(id.isEmpty ? Self.noPostChannel : id, at: postChannelURL(guildID: guildID))
     }
 
     private func postingPolicyURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-post-slides.txt")
     }
 
-    /// Whether the bot posts stage slides to the show channel. Ask each time unless the host chose otherwise.
+    /// Whether the bot posts stage slides to the post channel. Ask each time unless the host chose otherwise.
     func postingPolicy(guildID: String) -> PostingPolicy {
         readID(at: postingPolicyURL(guildID: guildID)).flatMap(PostingPolicy.init(rawValue:)) ?? .ask
     }

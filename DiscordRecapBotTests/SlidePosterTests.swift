@@ -7,6 +7,8 @@ import Testing
 final class PosterLog {
     var events: [String] = []
     var failUploads: [Error] = []
+    /// Runs as each upload starts, e.g. to press Pause mid-post.
+    var onUpload: (() -> Void)?
 
     var render: SlidePoster.Render {
         { [self] post in
@@ -19,6 +21,7 @@ final class PosterLog {
         { [self] channelID, png, filename, content in
             try await MainActor.run {
                 events.append("upload \(filename) to \(channelID) (\(png.count) bytes)")
+                onUpload?()
                 if !failUploads.isEmpty { throw failUploads.removeFirst() }
             }
         }
@@ -98,7 +101,7 @@ struct SlidePosterTests {
         #expect(problem(DiscordError.http(status: 403, message: "Missing Permissions")) == "the bot needs Send Messages + Attach Files in #general")
         #expect(problem(DiscordError.http(status: 413, message: "Request entity too large")) == "the image is too big for Discord")
         #expect(problem(DiscordError.http(status: 400, message: "Request entity too large")) == "the image is too big for Discord")
-        #expect(problem(DiscordError.http(status: 404, message: "Unknown Channel")) == "can't find #general — pick the show channel again")
+        #expect(problem(DiscordError.http(status: 404, message: "Unknown Channel")) == "can't find #general — pick the post channel again")
         #expect(problem(DiscordError.http(status: 401, message: "401: Unauthorized")) == "Discord rejected the bot token — check it on the scan page")
         #expect(problem(URLError(.notConnectedToInternet)) == "can't reach Discord")
         #expect(problem(DiscordError.http(status: 502, message: "Bad Gateway")) == "Discord had a hiccup")
@@ -145,5 +148,49 @@ struct SlidePosterTests {
         add(.awardOpened("yapper"), to: poster, policy: .always)
         await poster.drain()
         #expect(poster.status?.canRetry == false)
+    }
+
+    @Test func pausedPostsWaitAndGoInOrderOnResume() async {
+        let poster = poster()
+        poster.pause()
+        add(.awardOpened("yapper"), to: poster, policy: .always)
+        add(.awardOpened("weekend"), to: poster, policy: .ask)
+        await poster.drain()
+        #expect(log.events.isEmpty)
+        #expect(poster.prompt == nil)
+        #expect(poster.isPaused)
+        #expect(poster.status == .init(text: "Paused · 2 waiting", isProblem: false))
+
+        poster.resume()
+        #expect(poster.prompt?.slide == .awardOpened("weekend"))
+        await poster.drain()
+        #expect(log.events.filter { $0.hasPrefix("upload") } == ["upload yapper-announcement.png to c1 (23 bytes)"])
+        #expect(!poster.isPaused)
+    }
+
+    @Test func aPostInFlightWhenPausedFinishesAndTheRestWait() async {
+        let poster = poster()
+        log.onUpload = { [poster] in poster.pause() }
+        add(.awardOpened("yapper"), to: poster, policy: .always)
+        add(.awardOpened("weekend"), to: poster, policy: .always)
+        await poster.drain()
+        #expect(log.events.filter { $0.hasPrefix("upload") } == ["upload yapper-announcement.png to c1 (23 bytes)"])
+        #expect(poster.status == .init(text: "Paused · 1 waiting", isProblem: false))
+
+        log.onUpload = nil
+        poster.resume()
+        await poster.drain()
+        #expect(log.events.last == "upload weekend-announcement.png to c1 (24 bytes)")
+    }
+
+    @Test func aNewPostChannelAppliesToSlidesNotYetSent() async {
+        let poster = poster()
+        poster.pause()
+        add(.awardOpened("yapper"), to: poster, policy: .always)
+        poster.setChannel(id: "c2", name: "announcements")
+        poster.resume()
+        await poster.drain()
+        #expect(log.events.last == "upload yapper-announcement.png to c2 (23 bytes)")
+        #expect(poster.status == .init(text: "Posted the “Certified Yapper” announcement slide to #announcements", isProblem: false))
     }
 }

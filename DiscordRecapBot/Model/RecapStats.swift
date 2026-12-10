@@ -42,7 +42,7 @@ nonisolated enum RecapStats {
     static let jinxWindow: TimeInterval = 10
 
     private static let customEmojiPattern = /<a?:\w+:\d+>/
-    private static let gifHosts = ["tenor.com/", "giphy.com/"]
+    static let gifHosts = ["tenor.com/", "giphy.com/"]
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "heic"]
 
     private static let laughPattern = /(?i)\b(lol+|lmf?ao+|haha[ha]*|rofl|xd)\b|😂|🤣|💀/
@@ -267,7 +267,41 @@ nonisolated enum RecapStats {
                                   entries: Array(sorted(longest).prefix(25))))
         boards.append(Leaderboard(id: "mostReactedMessages", title: "Most-reacted messages",
                                   blurb: "The messages that got the biggest response.", category: .server, entries: mostReacted))
-        return boards
+        return boards + trendBoards(for: archive)
+    }
+
+    /// Trendsetter boards: one row per person who started something 3+ others copied, ranked by their best one.
+    static func trendBoards(for archive: ServerArchive) -> [Leaderboard] {
+        func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
+        func name(_ id: String) -> String { archive.users[id]?.displayName ?? "Unknown (\(id.suffix(4)))" }
+        let ordered = archive.messages
+            .filter { isHuman($0.authorID) }
+            .sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
+
+        let phraseUses = ordered.lazy.map { Trendsetter.Use($0.authorID, $0.timestamp, Trendsetter.phrases(in: $0.content)) }
+        // Reactions have no time of their own, so a reactor counts as using the emoji when the message was sent.
+        let emojiUses = ordered.lazy.flatMap { message in
+            let reactions = message.reactions.filter { $0.emojiKey.contains(":") }.flatMap { reaction in
+                (reaction.userIDs ?? []).filter(isHuman).map { Trendsetter.Use($0, message.timestamp, [reaction.emojiKey]) }
+            }
+            return [Trendsetter.Use(message.authorID, message.timestamp, Trendsetter.emojiAndGIFs(in: message))] + reactions
+        }
+
+        func board(_ id: String, _ title: String, _ blurb: String, _ trends: [Trendsetter.Trend]) -> Leaderboard {
+            let entries = Trendsetter.bestPerPerson(trends).map { trend in
+                Leaderboard.Entry(id: trend.originator, label: name(trend.originator), value: Double(trend.adopters),
+                                  detail: "started \(Trendsetter.display(trend.item)) — picked up by \(trend.adopters) people",
+                                  people: [trend.originator])
+            }
+            return Leaderboard(id: id, title: title, blurb: blurb, category: .style, entries: sorted(entries))
+        }
+        return [
+            board("trendsetters", "Trendsetters", "Started a 2–4-word phrase that 3+ other people said later. Ranked by their best one.",
+                  Trendsetter.trends(phraseUses, rangeStart: archive.rangeStart)),
+            board("emojiTrendsetters", "Emoji & GIF trendsetters",
+                  "First to use a custom emoji or GIF that 3+ other people used later. Ranked by their best one.",
+                  Trendsetter.trends(emojiUses, rangeStart: archive.rangeStart)),
+        ]
     }
 
     /// Every message by a person that happens to be a haiku, oldest first.

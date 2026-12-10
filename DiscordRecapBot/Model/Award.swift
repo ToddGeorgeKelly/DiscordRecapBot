@@ -70,6 +70,9 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
         Award(id: "nice", emoji: "😏", name: "Nice.", goesTo: "Most messages with a 69 or 420 in them", boardID: "nice"),
         Award(id: "make_a_wish", emoji: "🌠", name: "Make a Wish", goesTo: "Most messages sent at exactly 11:11", boardID: "wishes"),
         Award(id: "talking_to_myself", emoji: "🪞", name: "Talking to Myself", goesTo: "Most replies to their own messages", boardID: "selfReplies"),
+        Award(id: "trendsetter", emoji: "📈", name: "Trendsetter", goesTo: "Started the phrase the most people copied", boardID: "trendsetters"),
+        Award(id: "emoji_trendsetter", emoji: "🪄", name: "Started a Trend", goesTo: "First to use the emoji or GIF the most people copied",
+              boardID: "emojiTrendsetters"),
         Award(id: "duo", emoji: "💞", name: "Server Couple of the Year", goesTo: "The pair who reply to and ping each other most", boardID: "duos"),
         Award(id: "jinx", emoji: "👯", name: "Jinx!", goesTo: "The pair who send the same message within 10 seconds most", boardID: "jinxes"),
     ]

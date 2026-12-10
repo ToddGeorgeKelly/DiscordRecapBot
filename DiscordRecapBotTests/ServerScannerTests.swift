@@ -59,6 +59,31 @@ struct ServerScannerTests {
         #expect(archived.embeds == [ArchivedEmbed(type: "gifv", url: "https://tenor.com/view/cat")])
     }
 
+    @Test func rescanRetriesChannelsThatWereNotReadableBefore() async throws {
+        let transport = FakeTransport { request, _ in
+            switch request.url!.path {
+            case "/api/v10/guilds/g1/channels":
+                return .init(body: [["id": "c2", "name": "secret", "type": 0]])
+            case "/api/v10/guilds/g1/threads/active", "/api/v10/channels/c2/threads/archived/public":
+                return .init(body: ["threads": [], "has_more": false])
+            case "/api/v10/guilds/g1/members":
+                return .init(body: [])
+            case "/api/v10/channels/c2/messages":
+                return .init(body: [messageJSON(id: snowflake(start, plus: 1 << 22), channel: "c2", author: "alice")])
+            default:
+                return .init(status: 403, body: ["message": "Missing Access"])
+            }
+        }
+        let scanner = ServerScanner(client: DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep))
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+        archive.channels = [ArchivedChannel(id: "c2", name: "secret", status: .noAccess)]
+
+        try await scanner.scan(into: &archive, includeReactors: false) { _ in }
+
+        #expect(archive.channels.first?.status == .complete)
+        #expect(archive.messages.count == 1)
+    }
+
     @Test func scansReadableChannelsFetchesReactorsAndMarksForbiddenChannels() async throws {
         let messageID = snowflake(start, plus: 1 << 22)
         let transport = FakeTransport { request, _ in

@@ -37,6 +37,8 @@ nonisolated struct ServerScanner: Sendable {
             // Channels already in the archive keep their messages but pick up the current NSFW flag.
             if let index = archive.channels.firstIndex(where: { $0.id == channel.id }) {
                 archive.channels[index].isNSFW = isNSFW
+                // The bot may have been given access since; try it again.
+                if archive.channels[index].status == .noAccess { archive.channels[index].status = .pending }
             } else {
                 archive.channels.append(ArchivedChannel(id: channel.id, name: channel.name ?? channel.id, status: .pending,
                                                         isNSFW: isNSFW))

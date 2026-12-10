@@ -30,6 +30,8 @@ struct AwardShowHostView: View {
                             .buttonStyle(.borderedProminent)
                         hostPicker
                             .frame(width: 320)
+                        maxAwardsField
+                            .frame(width: 320)
                         voteChannelPicker
                             .frame(width: 320)
                         postChannelPicker
@@ -59,13 +61,15 @@ struct AwardShowHostView: View {
                     Button("Restart Show…", role: .destructive) { confirmingRestart = true }
                 }
                 hostPicker
+                maxAwardsField
+                cappedPeople(session)
                 voteChannelPicker
                 chatVotesStatus
                 postChannelPicker
                 postingControls
                 slidePostsStatus
             } footer: {
-                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
+                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host or max awards per person takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
             }
 
             Section("Stage") {
@@ -125,13 +129,34 @@ struct AwardShowHostView: View {
                 feedback = nil
             }
         } message: {
-            Text("Every tile goes back to not run and all predictions and points are cleared. Award, omit, and host changes since the show started are picked up.")
+            Text("Every tile goes back to not run and all predictions and points are cleared. Award, omit, host, and max awards changes since the show started are picked up.")
         }
     }
 
     private var hostPicker: some View {
         ShowHostPicker(users: model.results[guildID].map { Array($0.archive.users.values) } ?? [],
                        hostID: model.showHostID(guildID: guildID)) { model.setShowHostID($0, guildID: guildID) }
+    }
+
+    /// Blank is no limit. Show only: the sidebar keeps the true winners.
+    private var maxAwardsField: some View {
+        TextField("Max awards per person in the show",
+                  value: Binding(get: { model.maxAwardsPerPerson(guildID: guildID) },
+                                 set: { model.setMaxAwardsPerPerson($0, guildID: guildID) }),
+                  format: .number, prompt: Text("No limit"))
+            .help("Someone who'd win more keeps the ones they lead most clearly; the rest go to the next person. The sidebar still shows the true winners.")
+    }
+
+    /// Who the limit kicked in for when the show started.
+    @ViewBuilder private func cappedPeople(_ session: ShowSession) -> some View {
+        let capped = session.show.cappedPeople
+        if (session.show.maxAwardsPerPerson ?? 0) > 0 {
+            LabeledContent("Capped") {
+                Text(capped.isEmpty ? "Nobody hit the limit" : capped.joined(separator: "\n"))
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var voteChannelPicker: some View {

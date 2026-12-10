@@ -80,9 +80,10 @@ nonisolated struct ServerResults: Sendable {
 
     /// A fresh awards show with this server's awards, renames, cut settings, and hidden people.
     /// After Hours tiles are on when the server has NSFW channels, as in the sidebar.
-    func makeShow(hostID: String) -> AwardShow {
+    /// `maxAwardsPerPerson` is the host's limit for the show only (nil = none); the sidebar keeps the true winners.
+    func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil) -> AwardShow {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
-                             awardSettings: awardSettings, awards: awards + afterHoursAwards)
+                             awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson)
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }
@@ -350,10 +351,30 @@ final class RecapModel {
         }
     }
 
-    /// Starts (or restarts) a server's awards show from its current results, settings, and host.
+    /// Limits picked this session, by guild ID (nil = no limit). Anything else is read from disk.
+    private var maxAwards: [String: Int?] = [:]
+
+    /// The most awards one person can win in this server's show. Nil when there's no limit.
+    func maxAwardsPerPerson(guildID: String) -> Int? {
+        if let picked = maxAwards[guildID] { return picked }
+        return store.maxAwardsPerPerson(guildID: guildID)
+    }
+
+    /// Saves the show's max awards per person (nil or zero = no limit). Takes effect when the show next starts or restarts.
+    func setMaxAwardsPerPerson(_ limit: Int?, guildID: String) {
+        maxAwards[guildID] = .some(limit.flatMap { $0 > 0 ? $0 : nil })
+        do {
+            try store.saveMaxAwardsPerPerson(limit, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the max awards per person: \(error.localizedDescription)"
+        }
+    }
+
+    /// Starts (or restarts) a server's awards show from its current results, settings, host, and max awards per person.
     func startShow(guildID: String) {
         guard let results = results[guildID] else { return }
-        shows[guildID] = ShowSession(show: results.makeShow(hostID: showHostID(guildID: guildID) ?? ""), haikus: results.haikus)
+        let show = results.makeShow(hostID: showHostID(guildID: guildID) ?? "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID))
+        shows[guildID] = ShowSession(show: show, haikus: results.haikus)
         slidePosters[guildID]?.stop()
         slidePosters[guildID] = nil
         pausedPosts.remove(guildID)

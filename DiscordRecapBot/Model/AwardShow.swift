@@ -123,16 +123,23 @@ nonisolated struct AwardShow: Sendable {
     }
 
     /// Show these columns' After Hours tiles. Off by default.
-    var includesAfterHours = false
+    var includesAfterHours = false { didSet { applyCap() } }
     /// Which awards the host cuts or forces; the same settings as the sidebar.
-    var awardSettings = AwardSettings()
+    var awardSettings = AwardSettings() { didSet { applyCap() } }
+    /// The host's max awards per person in the show; nil or zero is no limit. See `AwardCap` for who keeps what.
+    var maxAwardsPerPerson: Int? { didSet { applyCap() } }
     /// The award whose votes are open, if any.
     private(set) var predicting: String?
 
     private let awards: [Award]
     /// Every board, After Hours included, for judging which awards are cut.
     private let boards: [Leaderboard]
-    private let winners: [String: [Leaderboard.Entry]]
+    /// The show's winners after the limit; awards not on the grid are missing.
+    private var winners: [String: [Leaderboard.Entry]] = [:]
+    /// Award ID → people the limit leaves out of it: not winners, not runners-up.
+    private var leftOut: [String: Set<String>] = [:]
+    /// People the limit kicked in for, in the order they were capped.
+    private var capped: [AwardCap.Capped] = []
     private let candidates: [Candidate]
     private let hostID: String
     private let botIDs: Set<String>
@@ -148,18 +155,11 @@ nonisolated struct AwardShow: Sendable {
     /// `hidden` is everyone left out of the results (omitted, and former members if the host hides them); they can't win.
     /// `awards` is the server's full set: built-ins with the host's renames, custom awards, and After Hours.
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
-         awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours) {
-        let allBoards = boards + afterHoursBoards
-        self.boards = allBoards
+         awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil) {
+        self.boards = boards + afterHoursBoards
         self.awardSettings = awardSettings
+        self.maxAwardsPerPerson = maxAwardsPerPerson
         self.awards = awards
-        var winners: [String: [Leaderboard.Entry]] = [:]
-        for award in awards {
-            guard let top = award.winner(in: allBoards),
-                  let board = allBoards.first(where: { $0.id == award.boardID }) else { continue }
-            winners[award.id] = board.entries.filter { $0.value == top.value }
-        }
-        self.winners = winners
         candidates = users.values
             .filter { !$0.isBot && !hidden.contains($0.id) }
             .sorted { $0.id < $1.id }
@@ -168,6 +168,19 @@ nonisolated struct AwardShow: Sendable {
         botIDs = Set(users.values.filter(\.isBot).map(\.id))
         self.hidden = hidden
         names = users.mapValues(\.displayName)
+        applyCap()
+    }
+
+    /// Works out the winners of the awards that could be on the grid, with the host's limit.
+    private mutating func applyCap() {
+        let contests = Award.Column.allCases.flatMap { $0.awards(from: awards) }.compactMap { award -> AwardCap.Contest? in
+            guard isAllowed(award), let board = boards.first(where: { $0.id == award.boardID }) else { return nil }
+            return AwardCap.Contest(awardID: award.id, pick: award.pick, entries: board.entries)
+        }
+        let outcome = AwardCap.apply(to: contests, limit: maxAwardsPerPerson)
+        winners = outcome.winners
+        leftOut = outcome.leftOut
+        capped = outcome.capped
     }
 
     // MARK: Running the show
@@ -289,12 +302,18 @@ nonisolated struct AwardShow: Sendable {
         guard let award = awards.first(where: { $0.id == awardID }),
               let board = boards.first(where: { $0.id == award.boardID }) else { return [] }
         let winnerIDs = Set((winners[awardID] ?? []).map(\.id))
+        let out = leftOut[awardID] ?? []
         let ordered: [Leaderboard.Entry] = switch award.pick {
         case .most: board.entries.filter { $0.value > 0 }
         case .least: board.entries.reversed().filter { $0.value > 0 }
         case .leastAllowingZero: board.entries.reversed()
         }
-        return Array(ordered.filter { !winnerIDs.contains($0.id) }.prefix(count))
+        return Array(ordered.filter { !winnerIDs.contains($0.id) && out.isDisjoint(with: $0.people) }.prefix(count))
+    }
+
+    /// Who the limit kicked in for, as "Alice: kept 3 of 5", in the order they were capped.
+    var cappedPeople: [String] {
+        capped.map { "\(name(of: $0.id)): kept \($0.kept) of \($0.wouldWin)" }
     }
 
     /// Everyone who voted on a revealed award, ranked by points.
@@ -321,9 +340,15 @@ nonisolated struct AwardShow: Sendable {
 
     // MARK: Helpers
 
+    /// On the grid: allowed, and someone wins it after the limit.
     private func isOnGrid(_ awardID: String) -> Bool {
         guard winners[awardID] != nil, let award = awards.first(where: { $0.id == awardID }) else { return false }
-        return AwardFilter.visibility(for: award, boards: boards, settings: awardSettings).isShown
+        return isAllowed(award)
+    }
+
+    /// Not cut or hidden by the host's award settings, and not an After Hours award when those are off.
+    private func isAllowed(_ award: Award) -> Bool {
+        AwardFilter.visibility(for: award, boards: boards, settings: awardSettings).isShown
             && (includesAfterHours || award.column != .afterHours)
     }
 

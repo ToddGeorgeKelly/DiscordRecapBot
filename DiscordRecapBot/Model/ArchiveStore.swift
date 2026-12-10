@@ -202,6 +202,20 @@ nonisolated struct ArchiveStore: Sendable {
         try saveID(policy == .ask ? nil : policy.rawValue, at: postingPolicyURL(guildID: guildID))
     }
 
+    private func maxAwardsURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-max-awards.txt")
+    }
+
+    /// The most awards one person can win in this server's show. Nil when there's no limit.
+    func maxAwardsPerPerson(guildID: String) -> Int? {
+        readID(at: maxAwardsURL(guildID: guildID)).flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Nil or zero (no limit) deletes the file.
+    func saveMaxAwardsPerPerson(_ limit: Int?, guildID: String) throws {
+        try saveID(limit.flatMap { $0 > 0 ? String($0) : nil }, at: maxAwardsURL(guildID: guildID))
+    }
+
     /// A single ID saved in its own text file. Nil when the file is missing or blank.
     private func readID(at file: URL) -> String? {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }

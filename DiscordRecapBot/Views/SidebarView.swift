@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SidebarItem: Hashable {
     enum Page: Hashable {
         case omitted
+        case nsfwChannels
         case award(Award.ID)
         case haikus
         case board(Leaderboard.ID)
@@ -96,14 +97,17 @@ struct SidebarView: View {
         Label("Omitted people (\(results.omitted.count))", systemImage: "person.crop.circle.badge.minus")
             .tag(SidebarItem(guildID: guildID, page: .omitted))
         group("Awards", guildID: guildID, openByDefault: true) {
-            ForEach(Award.all) { award in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(award.emoji)  \(award.name)")
-                    Text(award.winner(in: results.boards)?.label ?? "No winner yet")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .tag(SidebarItem(guildID: guildID, page: .award(award.id)))
+            awardRows(Award.all, boards: results.boards, guildID: guildID)
+        }
+        group("🔞 After Hours", guildID: guildID, openByDefault: false) {
+            Label("NSFW channels (\(results.nsfwChannelIDs.count))", systemImage: "eye.slash")
+                .tag(SidebarItem(guildID: guildID, page: .nsfwChannels))
+            if results.nsfwChannelIDs.isEmpty {
+                Text("No NSFW channels yet. Rescan to read Discord's age-restricted flags, or pick channels above.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                awardRows(Award.afterHours, boards: results.afterHoursBoards, guildID: guildID)
             }
         }
         group("Poetry Corner", guildID: guildID, openByDefault: true) {
@@ -120,6 +124,18 @@ struct SidebarView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func awardRows(_ awards: [Award], boards: [Leaderboard], guildID: String) -> some View {
+        ForEach(awards) { award in
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(award.emoji)  \(award.name)")
+                Text(award.winner(in: boards)?.label ?? "No winner yet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .tag(SidebarItem(guildID: guildID, page: .award(award.id)))
         }
     }
 
@@ -189,6 +205,7 @@ struct SidebarView: View {
         case .timing: "clock"
         case .pairs: "person.2"
         case .server: "server.rack"
+        case .afterHours: "moon.stars"
         }
     }
 }

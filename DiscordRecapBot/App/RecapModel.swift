@@ -6,15 +6,22 @@ struct ServerResults {
     let archive: ServerArchive
     private let allBoards: [Leaderboard]
     private let allHaikus: [Haiku.Found]
+    private var allAfterHoursBoards: [Leaderboard] = []
     private(set) var omitted: Set<String> = []
     private(set) var boards: [Leaderboard] = []
     private(set) var haikus: [Haiku.Found] = []
+    /// Boards behind the 🔞 After Hours awards. Not part of `boards`, so they stay out of Raw Stats.
+    private(set) var afterHoursBoards: [Leaderboard] = []
+    /// The host's NSFW channel picks, or nil to use Discord's flags.
+    private(set) var nsfwOverride: Set<String>?
+    var nsfwChannelIDs: Set<String> { archive.nsfwChannelIDs(override: nsfwOverride) }
 
-    init(archive: ServerArchive, omitted: Set<String>) {
+    init(archive: ServerArchive, omitted: Set<String>, nsfwOverride: Set<String>?) {
         self.archive = archive
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
-        setOmitted(omitted)
+        self.omitted = omitted
+        setNSFWChannels(nsfwOverride)
     }
 
     /// Hides these people everywhere; their messages still count toward everyone else's numbers.
@@ -22,6 +29,14 @@ struct ServerResults {
         omitted = userIDs
         boards = allBoards.map { $0.omitting(userIDs) }
         haikus = allHaikus.filter { !userIDs.contains($0.authorID) }
+        afterHoursBoards = allAfterHoursBoards.map { $0.omitting(userIDs) }
+    }
+
+    /// Recomputes the After Hours boards from these channels (nil goes back to Discord's flags).
+    mutating func setNSFWChannels(_ override: Set<String>?) {
+        nsfwOverride = override
+        allAfterHoursBoards = RecapStats.afterHoursBoards(for: archive, nsfwChannels: nsfwChannelIDs, timeZone: .current)
+        setOmitted(omitted)
     }
 }
 
@@ -146,6 +161,20 @@ final class RecapModel {
         }
     }
 
+    /// Saves which channels count for the After Hours awards (nil goes back to Discord's flags) and reapplies it.
+    func setNSFWChannels(_ channelIDs: Set<String>?, guildID: String) {
+        results[guildID]?.setNSFWChannels(channelIDs)
+        do {
+            if let channelIDs {
+                try store.saveNSFWOverride(channelIDs, guildID: guildID)
+            } else {
+                try store.clearNSFWOverride(guildID: guildID)
+            }
+        } catch {
+            errorMessage = "Couldn't save the NSFW channels: \(error.localizedDescription)"
+        }
+    }
+
     /// Deletes the saved archive so the next scan starts fresh.
     func startOver() {
         guard let id = selectedGuildID else { return }
@@ -162,7 +191,8 @@ final class RecapModel {
     private func finishScan(_ archive: ServerArchive, error: Error?) {
         scanTask = nil
         progress = nil
-        results[archive.guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: archive.guildID))
+        results[archive.guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: archive.guildID),
+                                                     nsfwOverride: store.nsfwOverride(guildID: archive.guildID))
         savedServers = store.savedServers()
         expandedGuildIDs.insert(archive.guildID)
         if let error, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
@@ -174,7 +204,8 @@ final class RecapModel {
         guard results[guildID] == nil else { return }
         do {
             if let archive = try store.load(guildID: guildID) {
-                results[guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: guildID))
+                results[guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: guildID),
+                                                nsfwOverride: store.nsfwOverride(guildID: guildID))
             }
         } catch {
             errorMessage = "Couldn't read the saved scan: \(error.localizedDescription)"

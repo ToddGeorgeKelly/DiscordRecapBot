@@ -269,6 +269,92 @@ nonisolated enum RecapStats {
             }
     }
 
+    // MARK: After Hours
+
+    /// No Shame only ranks people with at least this many messages across the whole server.
+    static let noShameMinimum = 20
+    /// Silent Witness only ranks people who reacted at least this many times in NSFW channels.
+    static let silentWitnessMinimum = 10
+    /// Emoji with their own After Hours award, by board ID.
+    private static let spicyEmoji: [(boardID: String, emoji: Character)] = [
+        ("nsfwEggplant", "🍆"), ("nsfwPeach", "🍑"), ("nsfwSplash", "💦"),
+    ]
+
+    private struct AfterHoursTally {
+        var messages = 0, allMessages = 0, images = 0, reactionsReceived = 0, afterDark = 0, reactionsGiven = 0
+        var emoji: [Character: Int] = [:]
+    }
+
+    /// Boards for the 🔞 After Hours awards, counting only messages in `nsfwChannels`.
+    /// The reactor boards are empty when the archive has no reactor data for those channels.
+    static func afterHoursBoards(for archive: ServerArchive, nsfwChannels: Set<String>, timeZone: TimeZone) -> [Leaderboard] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        var tallies: [String: AfterHoursTally] = [:]
+        for (id, user) in archive.users where !user.isBot { tallies[id] = AfterHoursTally() }
+        func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
+        var hasReactors = false
+
+        for message in archive.messages {
+            let isAuthorHuman = isHuman(message.authorID)
+            if isAuthorHuman { tallies[message.authorID, default: AfterHoursTally()].allMessages += 1 }
+            guard nsfwChannels.contains(message.channelID) else { continue }
+
+            for reaction in message.reactions {
+                guard let reactors = reaction.userIDs else { continue }
+                hasReactors = true
+                let spicy = reaction.emoji.count == 1 ? reaction.emoji.first : nil
+                for reactor in reactors where isHuman(reactor) {
+                    tallies[reactor, default: AfterHoursTally()].reactionsGiven += 1
+                    if let spicy { tallies[reactor, default: AfterHoursTally()].emoji[spicy, default: 0] += 1 }
+                }
+            }
+
+            guard isAuthorHuman else { continue }
+            var tally = tallies[message.authorID] ?? AfterHoursTally()
+            tally.messages += 1
+            tally.images += imageCount(message) + (containsGIF(message) ? 1 : 0)
+            tally.reactionsReceived += message.reactions.reduce(0) { $0 + $1.count }
+            if calendar.component(.hour, from: message.timestamp) < 4 { tally.afterDark += 1 }
+            for character in message.content where spicyEmoji.contains(where: { $0.emoji == character }) {
+                tally.emoji[character, default: 0] += 1
+            }
+            tallies[message.authorID] = tally
+        }
+
+        func name(_ id: String) -> String { archive.users[id]?.displayName ?? "Unknown (\(id.suffix(4)))" }
+        func board(_ id: String, _ title: String, _ blurb: String,
+                   including: (AfterHoursTally) -> Bool = { _ in true }, _ value: (AfterHoursTally) -> Double) -> Leaderboard {
+            let entries = tallies.filter { including($0.value) }.map { userID, tally in
+                Leaderboard.Entry(id: userID, label: name(userID), value: value(tally), people: [userID])
+            }
+            return Leaderboard(id: id, title: title, blurb: blurb, category: .afterHours, entries: sorted(entries))
+        }
+
+        var boards = [
+            board("nsfwMessages", "NSFW messages", "Messages posted in NSFW channels.") { Double($0.messages) },
+            board("nsfwImages", "NSFW images & GIFs", "Images and GIFs posted in NSFW channels.") { Double($0.images) },
+            board("nsfwReactionsReceived", "NSFW reactions received", "Reactions on their messages in NSFW channels.") {
+                Double($0.reactionsReceived)
+            },
+            board("nsfwAfterDark", "NSFW after dark", "NSFW-channel messages sent between midnight and 4 AM.") { Double($0.afterDark) },
+            board("nsfwShare", "% of messages in NSFW", "Share of all their messages that went to NSFW channels (min. \(noShameMinimum) messages)",
+                  including: { $0.allMessages >= noShameMinimum }) { Double($0.messages) * 100 / Double($0.allMessages) },
+            board("nsfwLurker", "NSFW lurker", "Reactions given in NSFW channels per message posted there, plus one "
+                  + "(min. \(silentWitnessMinimum) reactions given)",
+                  including: { hasReactors && $0.reactionsGiven >= silentWitnessMinimum }) {
+                Double($0.reactionsGiven) / Double($0.messages + 1)
+            },
+            board("nsfwReactionsGiven", "NSFW reactions given", "Reactions they gave in NSFW channels.",
+                  including: { _ in hasReactors }) { Double($0.reactionsGiven) },
+        ]
+        for (id, emoji) in spicyEmoji {
+            boards.append(board(id, "\(emoji) used", "\(emoji) typed or reacted with in NSFW channels.") { Double($0.emoji[emoji] ?? 0) })
+        }
+        return boards
+    }
+
     /// The day with the most messages; ties go to the earlier day.
     private static func bestDay(_ tally: Tally) -> (count: Int, date: Date)? {
         tally.days.values.max { $0.count != $1.count ? $0.count < $1.count : $0.date > $1.date }

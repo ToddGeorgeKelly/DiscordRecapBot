@@ -11,15 +11,15 @@ struct ContentView: View {
 
     private var selectedAward: Award? {
         guard case .award(let id) = selection?.page else { return nil }
-        return Award.all.first { $0.id == id }
+        return (Award.all + Award.afterHours).first { $0.id == id }
     }
 
     private var selectedBoard: Leaderboard? {
-        let boards = results?.boards ?? []
+        let boards = (results?.boards ?? []) + (results?.afterHoursBoards ?? [])
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .omitted, .haikus, nil: nil
+        case .omitted, .nsfwChannels, .haikus, nil: nil
         }
     }
 
@@ -31,6 +31,11 @@ struct ContentView: View {
             if selection?.page == .omitted, let results, let guildID = selection?.guildID {
                 OmitPeopleView(users: Array(results.archive.users.values), omitted: results.omitted) {
                     model.setOmitted($0, guildID: guildID)
+                }
+            } else if selection?.page == .nsfwChannels, let results, let guildID = selection?.guildID {
+                NSFWChannelsView(channels: results.archive.channels, selected: results.nsfwChannelIDs,
+                                 isOverridden: results.nsfwOverride != nil) {
+                    model.setNSFWChannels($0, guildID: guildID)
                 }
             } else if selection?.page == .haikus, let results {
                 HaikuListView(haikus: results.haikus)

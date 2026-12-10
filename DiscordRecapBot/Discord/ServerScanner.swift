@@ -32,8 +32,15 @@ nonisolated struct ServerScanner: Sendable {
         }
 
         let channels = try await allReadableChannels(archive: archive)
-        for channel in channels where !archive.channels.contains(where: { $0.id == channel.id }) {
-            archive.channels.append(ArchivedChannel(id: channel.id, name: channel.name ?? channel.id, status: .pending))
+        for channel in channels {
+            let isNSFW = channel.nsfw ?? false
+            // Channels already in the archive keep their messages but pick up the current NSFW flag.
+            if let index = archive.channels.firstIndex(where: { $0.id == channel.id }) {
+                archive.channels[index].isNSFW = isNSFW
+            } else {
+                archive.channels.append(ArchivedChannel(id: channel.id, name: channel.name ?? channel.id, status: .pending,
+                                                        isNSFW: isNSFW))
+            }
         }
 
         let total = archive.channels.count
@@ -184,6 +191,11 @@ nonisolated struct ServerScanner: Sendable {
             if let archived = try? await client.archivedPublicThreads(channelID: parent.id, since: archive.rangeStart) {
                 result += archived
             }
+        }
+        // Threads in an age-restricted channel are age-restricted too.
+        let nsfwParents = Set(topLevel.filter { $0.nsfw == true }.map(\.id))
+        for index in result.indices where result[index].nsfw == nil {
+            result[index].nsfw = result[index].parentId.map(nsfwParents.contains) ?? false
         }
         // Skip threads/channels created after the range ends, and de-duplicate.
         var seen = Set<String>()

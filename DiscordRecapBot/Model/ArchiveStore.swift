@@ -56,6 +56,30 @@ nonisolated struct ArchiveStore: Sendable {
         try userIDs.sorted().joined(separator: "\n").write(to: omittedURL(guildID: guildID), atomically: true, encoding: .utf8)
     }
 
+    private func nsfwURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-nsfw.txt")
+    }
+
+    /// Channel IDs the host picked for the After Hours awards, one per line on disk.
+    /// nil when the host never picked, so Discord's NSFW flags apply.
+    func nsfwOverride(guildID: String) -> Set<String>? {
+        guard let text = try? String(contentsOf: nsfwURL(guildID: guildID), encoding: .utf8) else { return nil }
+        return Set(text.split(separator: "\n").map(String.init))
+    }
+
+    func saveNSFWOverride(_ channelIDs: Set<String>, guildID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try channelIDs.sorted().joined(separator: "\n").write(to: nsfwURL(guildID: guildID), atomically: true, encoding: .utf8)
+    }
+
+    /// Goes back to Discord's NSFW flags.
+    func clearNSFWOverride(guildID: String) throws {
+        let file = nsfwURL(guildID: guildID)
+        if FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
     func delete(guildID: String) throws {
         let file = url(guildID: guildID)
         if FileManager.default.fileExists(atPath: file.path) {

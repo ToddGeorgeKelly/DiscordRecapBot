@@ -64,4 +64,24 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
         Award(id: "accidental_poet", emoji: "🌸", name: "Accidental Poet", goesTo: "Most messages that are secretly haikus", boardID: "haikus"),
         Award(id: "duo", emoji: "💞", name: "Server Couple of the Year", goesTo: "The pair who reply to and ping each other most", boardID: "duos"),
     ]
+
+    /// The 🔞 After Hours awards, decided only by NSFW channels. A separate block from `all`.
+    static let afterHours: [Award] = [
+        Award(id: "thirstiest", emoji: "🔥", name: "Thirstiest", goesTo: "Most messages in NSFW channels", boardID: "nsfwMessages"),
+        Award(id: "down_bad", emoji: "📸", name: "Down Bad Photographer", goesTo: "Most images and GIFs posted in NSFW channels",
+              boardID: "nsfwImages"),
+        Award(id: "nsfw_crowd_pleaser", emoji: "🥵", name: "Crowd Pleaser", goesTo: "Most reactions received in NSFW channels",
+              boardID: "nsfwReactionsReceived"),
+        Award(id: "after_dark", emoji: "🌙", name: "After Dark", goesTo: "Most NSFW posts between midnight and 4 AM",
+              boardID: "nsfwAfterDark"),
+        Award(id: "no_shame", emoji: "🫣", name: "No Shame", goesTo: "Highest share of their messages in NSFW channels (20+ messages)",
+              boardID: "nsfwShare"),
+        Award(id: "silent_witness", emoji: "👀", name: "Silent Witness", goesTo: "Reacts the most in NSFW channels, posts the least",
+              boardID: "nsfwLurker"),
+        Award(id: "enabler", emoji: "🤝", name: "Enabler", goesTo: "Most reactions given in NSFW channels", boardID: "nsfwReactionsGiven"),
+        Award(id: "eggplant", emoji: "🍆", name: "Produce Section Regular", goesTo: "Most 🍆 typed or reacted in NSFW channels",
+              boardID: "nsfwEggplant"),
+        Award(id: "peach", emoji: "🍑", name: "Just Peachy", goesTo: "Most 🍑 typed or reacted in NSFW channels", boardID: "nsfwPeach"),
+        Award(id: "splash", emoji: "💦", name: "Hydration Station", goesTo: "Most 💦 typed or reacted in NSFW channels", boardID: "nsfwSplash"),
+    ]
 }

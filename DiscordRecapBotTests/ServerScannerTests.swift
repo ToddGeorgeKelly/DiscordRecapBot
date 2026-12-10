@@ -120,6 +120,34 @@ struct ServerScannerTests {
         #expect(transport.requests.contains { $0.url!.path == "/api/v10/channels/c1/messages" } == false)
     }
 
+    @Test func recordsNSFWFlagsIncludingOnChannelsAlreadyScannedAndTheirThreads() async throws {
+        let transport = FakeTransport { request, _ in
+            switch request.url!.path {
+            case "/api/v10/guilds/g1/channels":
+                return .init(body: [["id": "c1", "name": "spicy", "type": 0, "nsfw": true],
+                                    ["id": "c2", "name": "after-dark", "type": 0, "nsfw": true],
+                                    ["id": "c3", "name": "general", "type": 0, "nsfw": false]])
+            case "/api/v10/guilds/g1/threads/active":
+                return .init(body: ["threads": [["id": "t1", "name": "spicy thread", "type": 11, "parent_id": "c1"]]])
+            case "/api/v10/channels/c1/threads/archived/public", "/api/v10/channels/c2/threads/archived/public",
+                 "/api/v10/channels/c3/threads/archived/public":
+                return .init(body: ["threads": [], "has_more": false])
+            default: return .init(body: [Any]())
+            }
+        }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+        // Scanned before the flag was recorded.
+        archive.channels = [ArchivedChannel(id: "c1", name: "spicy", status: .complete),
+                            ArchivedChannel(id: "c3", name: "general", status: .complete, isNSFW: true)]
+
+        try await ServerScanner(client: client).scan(into: &archive, includeReactors: false) { _ in }
+
+        let flags = Dictionary(uniqueKeysWithValues: archive.channels.map { ($0.id, $0.isNSFW) })
+        #expect(flags == ["c1": true, "c2": true, "c3": false, "t1": true])
+        #expect(transport.requests.contains { $0.url!.path == "/api/v10/channels/c1/messages" } == false)
+    }
+
     /// A server with channels c1...c6: c3 is forbidden, the rest each hold two messages
     /// (one with a 🔥 reaction from "fan"), and c1 spans two pages.
     private func busyServer(delay: Duration = .zero) -> FakeTransport {

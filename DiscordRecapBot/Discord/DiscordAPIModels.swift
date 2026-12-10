@@ -32,6 +32,8 @@ nonisolated struct DiscordChannel: Decodable, Sendable {
     var type: Int
     var parentId: String?
     var threadMetadata: ThreadMetadata?
+    /// Age-restricted. Discord leaves it off threads; the scanner copies the parent's.
+    var nsfw: Bool?
 
     /// Text-like channels whose message history can be read directly
     /// (text, voice text chat, announcement, threads, stage).

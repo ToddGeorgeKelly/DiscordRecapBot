@@ -13,6 +13,12 @@ nonisolated struct ServerArchive: Codable, Sendable {
     /// Whether "who reacted" was collected for each reaction (costs extra API calls).
     var includesReactors = true
     var lastUpdated = Date()
+
+    /// Channels the After Hours awards read from: the host's picks for this server if any,
+    /// otherwise the ones Discord marks as age-restricted.
+    func nsfwChannelIDs(override: Set<String>?) -> Set<String> {
+        override ?? Set(channels.filter(\.isNSFW).map(\.id))
+    }
 }
 
 nonisolated struct ArchivedUser: Codable, Hashable, Sendable {
@@ -30,6 +36,24 @@ nonisolated struct ArchivedChannel: Codable, Hashable, Sendable, Identifiable {
     var name: String
     var status: Status
     var messageCount = 0
+    /// Discord's age-restricted flag (threads inherit their parent's). Missing from older archives, so it decodes as false.
+    var isNSFW = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, status, messageCount, isNSFW
+    }
+}
+
+/// Written by hand so archives saved before `isNSFW` existed still load.
+extension ArchivedChannel {
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        status = try container.decode(Status.self, forKey: .status)
+        messageCount = try container.decode(Int.self, forKey: .messageCount)
+        isNSFW = try container.decodeIfPresent(Bool.self, forKey: .isNSFW) ?? false
+    }
 }
 
 nonisolated struct ArchivedMessage: Codable, Hashable, Sendable {

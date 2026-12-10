@@ -141,17 +141,40 @@ nonisolated struct ArchiveStore: Sendable {
 
     /// The user ID of whoever hosts this server's show; their messages never count as votes. Nil when nobody's picked.
     func showHostID(guildID: String) -> String? {
-        guard let text = try? String(contentsOf: showHostURL(guildID: guildID), encoding: .utf8) else { return nil }
-        let id = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return id.isEmpty ? nil : id
+        readID(at: showHostURL(guildID: guildID))
     }
 
     /// Nil or blank clears the host, so nobody's votes are skipped.
     func saveShowHostID(_ userID: String?, guildID: String) throws {
-        let file = showHostURL(guildID: guildID)
-        if let userID, !userID.isEmpty {
+        try saveID(userID, at: showHostURL(guildID: guildID))
+    }
+
+    private func showChannelURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-show-channel.txt")
+    }
+
+    /// The channel the show runs in, whose messages are read as votes. Nil when none is picked.
+    func showChannelID(guildID: String) -> String? {
+        readID(at: showChannelURL(guildID: guildID))
+    }
+
+    /// Nil or blank clears the show channel.
+    func saveShowChannelID(_ channelID: String?, guildID: String) throws {
+        try saveID(channelID, at: showChannelURL(guildID: guildID))
+    }
+
+    /// A single ID saved in its own text file. Nil when the file is missing or blank.
+    private func readID(at file: URL) -> String? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        let id = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.isEmpty ? nil : id
+    }
+
+    /// Writes a single ID to its own file; nil or blank deletes the file.
+    private func saveID(_ id: String?, at file: URL) throws {
+        if let id, !id.isEmpty {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try userID.write(to: file, atomically: true, encoding: .utf8)
+            try id.write(to: file, atomically: true, encoding: .utf8)
         } else if FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.removeItem(at: file)
         }

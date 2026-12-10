@@ -190,6 +190,14 @@ struct AwardShowTests {
         #expect(game.votes.isEmpty)
     }
 
+    @Test func hiddenPeopleCannotVote() {
+        var game = show(hidden: ["dana"])
+        game.open("yapper")
+        let counted = game.receive(authorID: "dana", content: "alice", at: at(0))
+        #expect(counted == false)
+        #expect(game.votes.isEmpty)
+    }
+
     @Test func votersNotInTheArchiveUseTheNameTheyCameWith() {
         var game = show()
         game.open("yapper")

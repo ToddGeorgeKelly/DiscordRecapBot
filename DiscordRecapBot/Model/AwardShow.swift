@@ -136,6 +136,8 @@ nonisolated struct AwardShow: Sendable {
     private let candidates: [Candidate]
     private let hostID: String
     private let botIDs: Set<String>
+    /// People left out of the results; they can't win or vote.
+    private let hidden: Set<String>
     private var names: [String: String]
     private var openVotes: [String: Vote] = [:]
     /// Guesses for awards the host left before revealing, picked back up when they reopen.
@@ -164,6 +166,7 @@ nonisolated struct AwardShow: Sendable {
             .map { Candidate(id: $0.id, names: $0.names) }
         self.hostID = hostID
         botIDs = Set(users.values.filter(\.isBot).map(\.id))
+        self.hidden = hidden
         names = users.mapValues(\.displayName)
     }
 
@@ -188,9 +191,10 @@ nonisolated struct AwardShow: Sendable {
     }
 
     /// Reads a chat message as a vote. Returns whether it counted. The newest vote per person wins.
+    /// Bots, the host, and hidden people can't vote.
     @discardableResult
     mutating func receive(authorID: String, authorName: String? = nil, content: String, at date: Date) -> Bool {
-        guard predicting != nil, authorID != hostID, !botIDs.contains(authorID),
+        guard predicting != nil, authorID != hostID, !botIDs.contains(authorID), !hidden.contains(authorID),
               let pick = candidate(in: content) else { return false }
         if let earlier = openVotes[authorID], earlier.at > date { return false }
         openVotes[authorID] = Vote(pick: pick, at: date)

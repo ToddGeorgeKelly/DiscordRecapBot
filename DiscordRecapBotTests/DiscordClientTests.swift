@@ -86,4 +86,46 @@ struct DiscordClientTests {
         #expect(transport.requests[0].url?.absoluteString.contains("/reactions/%F0%9F%98%82") == true)
         #expect(transport.requests[1].query("after") == "u99")
     }
+
+    // MARK: Reading show votes
+
+    @Test func fetchesEveryMessageAfterAnIDOldestFirstPagingPastAHundred() async throws {
+        let start = snowflake(jan1)
+        let firstPage = (0..<100).map { messageJSON(id: snowflake(jan1, plus: UInt64($0 + 1) << 22)) }
+        let secondPage = [messageJSON(id: snowflake(jan1, plus: 500 << 22))]
+        let transport = FakeTransport { request, _ in
+            // Discord returns newest-first within a page.
+            request.query("after") == start ? .init(body: Array(firstPage.reversed())) : .init(body: Array(secondPage.reversed()))
+        }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+
+        let messages = try await client.messages(channelID: "c1", after: start)
+
+        #expect(messages.count == 101)
+        #expect(transport.requests.first?.url?.path == "/api/v10/channels/c1/messages")
+        #expect(transport.requests.first?.query("limit") == "100")
+        #expect(transport.requests[1].query("after") == firstPage.last!["id"] as? String)
+        #expect(messages.map(\.id) == messages.map(\.id).sorted { UInt64($0)! < UInt64($1)! })
+    }
+
+    @Test func decodesWhoSentAMessageAndWhoItMentions() async throws {
+        let transport = FakeTransport { _, _ in
+            .init(body: [messageJSON(id: "10", author: "u1", content: "<@u2>", extra: [
+                "author": ["id": "u1", "username": "sam_1", "global_name": "Sam", "bot": false],
+                "member": ["nick": "Sammy"],
+                "mentions": [["id": "u2", "username": "jo"]],
+            ])])
+        }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+
+        let message = try #require(try await client.messages(channelID: "c1", after: "1").first)
+
+        #expect(message.author.username == "sam_1")
+        #expect(message.author.globalName == "Sam")
+        #expect(message.author.bot == false)
+        #expect(message.member?.nick == "Sammy")
+        #expect(message.mentions?.map(\.id) == ["u2"])
+        #expect(message.content == "<@u2>")
+        #expect(message.timestamp == "2026-01-01T00:00:00+00:00")
+    }
 }

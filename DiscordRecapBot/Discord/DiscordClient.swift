@@ -105,6 +105,21 @@ nonisolated final class DiscordClient: Sendable {
         }
     }
 
+    /// Every message posted after `afterID`, oldest first. Pages forward when more than 100 have arrived.
+    func messages(channelID: String, after afterID: String) async throws -> [DiscordMessage] {
+        var messages: [DiscordMessage] = []
+        var after = afterID
+        while true {
+            let page: [DiscordMessage] = try await get("channels/\(channelID)/messages",
+                                                       query: [.init(name: "after", value: after), .init(name: "limit", value: "100")])
+            // Each page is the 100 messages just after `after`, newest first.
+            let ascending = page.sorted { (UInt64($0.id) ?? 0) < (UInt64($1.id) ?? 0) }
+            messages += ascending
+            guard page.count == 100, let last = ascending.last else { return messages }
+            after = last.id
+        }
+    }
+
     /// Everyone who reacted to a message with one emoji.
     func reactors(channelID: String, messageID: String, emojiKey: String) async throws -> [DiscordUser] {
         let encoded = emojiKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ":_-"))) ?? emojiKey

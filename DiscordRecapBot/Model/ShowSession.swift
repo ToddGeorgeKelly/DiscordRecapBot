@@ -93,6 +93,22 @@ nonisolated struct ShowSession: Sendable {
         return show.name(of: pick)
     }
 
+    /// Chat messages read from the show channel for `awardID`, oldest first. Ignored unless that award is still taking
+    /// predictions. Returns how many counted.
+    @discardableResult
+    mutating func receive(_ messages: [ChatMessage], for awardID: String) -> Int {
+        guard show.predicting == awardID else { return 0 }
+        return messages.count { show.receive(authorID: $0.authorID, authorName: $0.authorName, content: $0.content, at: $0.date) }
+    }
+
+    /// Whether `change` would reveal the award taking predictions, so the channel can be read one last time first.
+    func reveals(_ change: (inout ShowSession) -> Void) -> Bool {
+        guard let awardID = show.predicting else { return false }
+        var after = self
+        change(&after)
+        return after.show.tile(awardID)?.state == .revealed
+    }
+
     // MARK: Finale
 
     /// The picked haikus in the order they'll play.

@@ -78,10 +78,19 @@ nonisolated struct DiscordMessage: Decodable, Sendable {
         var url: String?
     }
 
+    /// The sender's server profile. Only some endpoints include it.
+    struct Member: Decodable, Sendable {
+        var nick: String?
+    }
+
     var id: String
     var channelId: String
+    /// 0 is a normal message, 19 a reply; the rest are system messages (joins, pins, boosts).
+    var type: Int?
     var author: DiscordUser
+    var member: Member?
     var content: String
+    var timestamp: String?
     var editedTimestamp: String?
     var pinned: Bool?
     var mentions: [DiscordUser]?

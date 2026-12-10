@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// One saved server's archive plus everything computed from it, minus omitted people.
 /// Building one runs every leaderboard, which takes seconds on a big server, so it's built off the main actor.
@@ -353,13 +354,76 @@ final class RecapModel {
     func startShow(guildID: String) {
         guard let results = results[guildID] else { return }
         shows[guildID] = ShowSession(show: results.makeShow(hostID: showHostID(guildID: guildID) ?? ""), haikus: results.haikus)
+        syncVotePoller(guildID: guildID)
     }
 
     /// Changes a running show in place. Does nothing when the server has no show.
+    /// A change that reveals an award whose votes are being read from chat waits for one last read of the channel first,
+    /// so votes from the final seconds count. That read is capped at a second; usually it's a fraction of one.
     func updateShow(guildID: String, _ change: (inout ShowSession) -> Void) {
         guard var session = shows[guildID] else { return }
+        if let poller = votePollers[guildID], poller.awardID == session.show.predicting, poller.state != .stopped,
+           session.reveals(change) {
+            guard poller.state == .listening else { return } // Already revealing.
+            Task {
+                await poller.finish()
+                withAnimation(.spring(duration: 0.5)) { self.updateShow(guildID: guildID) { $0.reveal() } }
+            }
+            return
+        }
         change(&session)
         shows[guildID] = session
+        syncVotePoller(guildID: guildID)
+    }
+
+    // MARK: Reading votes from chat
+
+    /// Show channel picks made this session, by guild ID (nil = cleared). Anything else is read from disk.
+    private var showChannels: [String: String?] = [:]
+    /// The running vote reader for each server whose show has an award taking predictions in a picked channel.
+    private(set) var votePollers: [String: VotePoller] = [:]
+
+    /// The channel whose messages are read as votes. Nil when none is picked.
+    func showChannelID(guildID: String) -> String? {
+        if let picked = showChannels[guildID] { return picked }
+        return store.showChannelID(guildID: guildID)
+    }
+
+    /// Saves the show channel. An award taking predictions starts reading the new channel right away.
+    func setShowChannelID(_ channelID: String?, guildID: String) {
+        let channelID = channelID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        showChannels[guildID] = .some(channelID?.isEmpty == true ? nil : channelID)
+        do {
+            try store.saveShowChannelID(channelID, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the show channel: \(error.localizedDescription)"
+        }
+        syncVotePoller(guildID: guildID)
+    }
+
+    /// A channel's name from the server's archive, or its ID when the archive doesn't have it.
+    func channelName(_ channelID: String, guildID: String) -> String {
+        results[guildID]?.archive.channels.first { $0.id == channelID }?.name ?? channelID
+    }
+
+    /// Reads chat while an award takes predictions in a picked channel, and stops otherwise.
+    private func syncVotePoller(guildID: String) {
+        let awardID = shows[guildID]?.show.predicting
+        let channelID = showChannelID(guildID: guildID)
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let poller = votePollers[guildID], poller.state != .stopped, poller.awardID == awardID, poller.channelID == channelID { return }
+        votePollers[guildID]?.stop()
+        votePollers[guildID] = nil
+        guard let awardID, let channelID, !token.isEmpty else { return }
+        let client = DiscordClient(token: token)
+        let poller = VotePoller(channelID: channelID, channelName: channelName(channelID, guildID: guildID), awardID: awardID,
+                                since: .now, fetch: { try await client.messages(channelID: $0, after: $1) }) { [weak self] messages in
+            guard let self, var session = self.shows[guildID] else { return }
+            guard session.receive(messages, for: awardID) > 0 else { return }
+            withAnimation(.spring(duration: 0.5)) { self.shows[guildID] = session }
+        }
+        votePollers[guildID] = poller
+        poller.start()
     }
 
     /// Deletes the saved archive so the next scan starts fresh.

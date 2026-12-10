@@ -46,4 +46,15 @@ struct ShowHostTests {
         #expect(guestCounted)
         #expect(show.voters.map(\.id).contains("carl") == false)
     }
+
+    @Test func savesEachServersShowChannel() throws {
+        #expect(store.showChannelID(guildID: "g1") == nil)
+
+        try store.saveShowChannelID("c9", guildID: "g1")
+
+        #expect(store.showChannelID(guildID: "g1") == "c9")
+        #expect(store.showChannelID(guildID: "g2") == nil)
+        try store.saveShowChannelID(nil, guildID: "g1")
+        #expect(store.showChannelID(guildID: "g1") == nil)
+    }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The host's control page for one server's awards show: opens the stage, drives it, and takes predictions typed in by hand.
+/// The host's control page for one server's awards show: opens the stage, drives it, reads votes from the show channel,
+/// and takes predictions typed in by hand.
 struct AwardShowHostView: View {
     let model: RecapModel
     let guildID: String
@@ -29,6 +30,8 @@ struct AwardShowHostView: View {
                             .buttonStyle(.borderedProminent)
                         hostPicker
                             .frame(width: 320)
+                        channelPicker
+                            .frame(width: 320)
                     }
                 }
             }
@@ -50,8 +53,10 @@ struct AwardShowHostView: View {
                     Button("Restart Show…", role: .destructive) { confirmingRestart = true }
                 }
                 hostPicker
+                channelPicker
+                chatVotesStatus
             } footer: {
-                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host takes effect on Restart Show.")
+                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
             }
 
             Section("Stage") {
@@ -118,6 +123,31 @@ struct AwardShowHostView: View {
     private var hostPicker: some View {
         ShowHostPicker(users: model.results[guildID].map { Array($0.archive.users.values) } ?? [],
                        hostID: model.showHostID(guildID: guildID)) { model.setShowHostID($0, guildID: guildID) }
+    }
+
+    private var channelPicker: some View {
+        ShowChannelPicker(channels: model.results[guildID]?.archive.channels ?? [],
+                          channelID: model.showChannelID(guildID: guildID)) { model.setShowChannelID($0, guildID: guildID) }
+    }
+
+    @ViewBuilder private var chatVotesStatus: some View {
+        LabeledContent("Chat votes") {
+            if let status = model.votePollers[guildID]?.status {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(status.text)
+                        .foregroundStyle(status.isProblem ? .red : .secondary)
+                    if let note = status.note {
+                        Text(note).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+            } else if let channelID = model.showChannelID(guildID: guildID) {
+                Text(model.token.isEmpty ? "Connect with the bot token to read votes from chat"
+                     : "Votes are read from #\(model.channelName(channelID, guildID: guildID)) while an award takes predictions")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Pick a show channel to read votes from chat").foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func predictionsSection(_ session: ShowSession) -> some View {
@@ -190,6 +220,53 @@ struct AwardShowHostView: View {
 
     private func update(_ change: (inout ShowSession) -> Void) {
         withAnimation(.spring(duration: 0.5)) { model.updateShow(guildID: guildID, change) }
+    }
+}
+
+/// The text channel the show runs in, whose messages are read as votes. Lists the archive's channels; a channel made
+/// after the last scan can be pasted in by ID.
+struct ShowChannelPicker: View {
+    let channels: [ArchivedChannel]
+    let channelID: String?
+    let onChange: (String?) -> Void
+    @State private var typingID = false
+    @State private var typedID = ""
+
+    private static let otherTag = "other"
+
+    private var sorted: [ArchivedChannel] {
+        channels.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Show channel", selection: Binding(
+                get: { typingID ? Self.otherTag : channelID ?? "" },
+                set: { tag in
+                    typingID = tag == Self.otherTag
+                    if !typingID { onChange(tag.isEmpty ? nil : tag) }
+                })) {
+                Text("None (type predictions in by hand)").tag("")
+                ForEach(sorted) { channel in
+                    Text("#\(channel.name)").tag(channel.id)
+                }
+                if let channelID, !channels.contains(where: { $0.id == channelID }) {
+                    Text("Channel \(channelID)").tag(channelID)
+                }
+                Divider()
+                Text("Other channel ID…").tag(Self.otherTag)
+            }
+            if typingID {
+                TextField("Channel ID", text: $typedID, prompt: Text("Right-click the channel in Discord → Copy Channel ID"))
+                    .onSubmit {
+                        let id = typedID.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard UInt64(id) != nil else { return }
+                        onChange(id)
+                        typingID = false
+                        typedID = ""
+                    }
+            }
+        }
     }
 }
 

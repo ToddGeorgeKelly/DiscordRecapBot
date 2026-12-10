@@ -1,0 +1,158 @@
+import Foundation
+
+/// One server's show as it runs on stage: the prediction game plus which screen is up and the finale's haikus.
+/// Pure state shared by the stage window and the host's control page.
+nonisolated struct ShowSession: Sendable {
+
+    enum Screen: Hashable, Sendable {
+        /// Every column of award tiles.
+        case grid
+        /// Zoomed into one award: predictions, then the reveal.
+        case award(String)
+        /// The finale's haiku slides, by index into `finaleHaikus`.
+        case haiku(Int)
+        /// The prediction scoreboard that closes the show.
+        case scoreboard
+    }
+
+    private(set) var show: AwardShow
+    private(set) var screen: Screen = .grid
+    /// Every haiku the host can pick for the finale.
+    let haikus: [Haiku.Found]
+    /// Picked haiku IDs, in the order they were picked.
+    private var pickedHaikuIDs: [String] = []
+
+    init(show: AwardShow, haikus: [Haiku.Found]) {
+        self.show = show
+        self.haikus = haikus
+    }
+
+    // MARK: Grid and awards
+
+    /// The award on screen, if the stage is zoomed into one.
+    var currentTile: AwardShow.Tile? {
+        guard case .award(let id) = screen else { return nil }
+        return show.tile(id)
+    }
+
+    /// Zooms into a tile. An unrun tile opens votes first, which fails while another tile is still predicting.
+    /// Revealed and predicting tiles just zoom in.
+    @discardableResult
+    mutating func select(_ awardID: String) -> Bool {
+        guard let tile = show.tile(awardID) else { return false }
+        if tile.state == .notRun, !show.open(awardID) { return false }
+        screen = .award(awardID)
+        return true
+    }
+
+    /// Reveals the winner of the award on screen, if its votes are open.
+    mutating func reveal() {
+        guard currentTile?.state == .predicting else { return }
+        show.reveal()
+    }
+
+    /// Back to the grid. A predicting tile keeps its votes open.
+    mutating func backToGrid() {
+        screen = .grid
+    }
+
+    /// Resets a tile and takes back its points. On that award's own screen, votes reopen right away.
+    mutating func runAgain(_ awardID: String) {
+        show.runAgain(awardID)
+        if screen == .award(awardID) { show.open(awardID) }
+    }
+
+    /// The stage's Space key: reveal, then back to the grid; in the finale, the next slide.
+    mutating func advance() {
+        switch screen {
+        case .grid, .scoreboard: break
+        case .award:
+            if currentTile?.state == .predicting { reveal() } else { backToGrid() }
+        case .haiku(let index):
+            screen = index + 1 < finaleHaikus.count ? .haiku(index + 1) : .scoreboard
+        }
+    }
+
+    /// The previous finale slide.
+    mutating func previous() {
+        switch screen {
+        case .haiku(let index) where index > 0: screen = .haiku(index - 1)
+        case .scoreboard where !finaleHaikus.isEmpty: screen = .haiku(finaleHaikus.count - 1)
+        default: break
+        }
+    }
+
+    // MARK: Predictions
+
+    /// A prediction the host typed in for someone, read the same way as a chat message.
+    /// Returns the name of who it now counts for, or nil when it didn't count.
+    @discardableResult
+    mutating func enterPrediction(voterID: String, text: String, at date: Date = .now) -> String? {
+        guard show.receive(authorID: voterID, content: text, at: date), let pick = show.votes[voterID] else { return nil }
+        return show.name(of: pick)
+    }
+
+    // MARK: Finale
+
+    /// The picked haikus in the order they'll play.
+    var finaleHaikus: [Haiku.Found] {
+        pickedHaikuIDs.compactMap { id in haikus.first { $0.id == id } }
+    }
+
+    var currentHaiku: Haiku.Found? {
+        guard case .haiku(let index) = screen, finaleHaikus.indices.contains(index) else { return nil }
+        return finaleHaikus[index]
+    }
+
+    func isPicked(_ haikuID: String) -> Bool { pickedHaikuIDs.contains(haikuID) }
+
+    mutating func toggleHaiku(_ haikuID: String) {
+        if let index = pickedHaikuIDs.firstIndex(of: haikuID) {
+            pickedHaikuIDs.remove(at: index)
+        } else {
+            pickedHaikuIDs.append(haikuID)
+        }
+    }
+
+    /// The first haiku slide, or straight to the scoreboard when none are picked.
+    mutating func startFinale() {
+        screen = finaleHaikus.isEmpty ? .scoreboard : .haiku(0)
+    }
+
+    // MARK: Status
+
+    /// What's on stage, for the host's control page.
+    var status: String {
+        switch screen {
+        case .grid: return "The grid"
+        case .award:
+            guard let tile = currentTile else { return "The grid" }
+            let title = "\(tile.award.emoji) \(tile.award.name)"
+            switch tile.state {
+            case .predicting:
+                let votes = show.votes.count
+                return "\(title): taking predictions (\(votes) \(votes == 1 ? "vote" : "votes"))"
+            case .revealed: return "\(title): revealed"
+            case .notRun: return title
+            }
+        case .haiku(let index): return "Finale: haiku \(index + 1) of \(finaleHaikus.count)"
+        case .scoreboard: return "Finale: scoreboard"
+        }
+    }
+}
+
+extension AwardShow {
+    /// Up to two initials for an avatar circle: "Alice Smith" → "AS", "ally_cat" → "AC".
+    /// Falls back to the first character (e.g. an emoji name), or "?" when blank.
+    static func initials(_ name: String) -> String {
+        let words = name.split { $0.isWhitespace || "_-.&".contains($0) }
+        let letters = words.compactMap { $0.first { $0.isLetter || $0.isNumber } }
+        if !letters.isEmpty { return letters.prefix(2).map { String($0).uppercased() }.joined() }
+        return words.first?.first.map(String.init) ?? "?"
+    }
+
+    /// A board value for the stage: whole numbers plain, others to one decimal place.
+    static func format(_ value: Double) -> String {
+        value == value.rounded() ? Int(value).formatted() : value.formatted(.number.precision(.fractionLength(1)))
+    }
+}

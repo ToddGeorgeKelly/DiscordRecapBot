@@ -74,10 +74,21 @@ nonisolated struct ServerResults: Sendable {
         return results
     }
 
+    /// Everyone left out of the results: the host's picks, plus former members if those are hidden too.
+    var hidden: Set<String> { omitsFormerMembers ? omitted.union(archive.formerMemberIDs) : omitted }
+
+    /// A fresh awards show with this server's awards, renames, cut settings, and hidden people.
+    /// After Hours tiles are on when the server has NSFW channels, as in the sidebar.
+    func makeShow(hostID: String) -> AwardShow {
+        var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
+                             awardSettings: awardSettings, awards: awards + afterHoursAwards)
+        show.includesAfterHours = !nsfwChannelIDs.isEmpty
+        return show
+    }
+
     /// Hides these people everywhere; their messages still count toward everyone else's numbers.
     mutating func setOmitted(_ userIDs: Set<String>) {
         omitted = userIDs
-        let hidden = omitsFormerMembers ? userIDs.union(archive.formerMemberIDs) : userIDs
         boards = (allBoards + allCustomBoards).map { $0.omitting(hidden) }
         haikus = allHaikus.filter { !hidden.contains($0.authorID) }
         afterHoursBoards = allAfterHoursBoards.map { $0.omitting(hidden) }
@@ -145,6 +156,8 @@ final class RecapModel {
     /// Loaded archives and leaderboards, keyed by guild ID. Filled when a server's sidebar section expands.
     private(set) var results: [String: ServerResults] = [:]
     private(set) var expandedGuildIDs: Set<String> = []
+    /// Running awards shows, one per server, shared by the host page and the stage window. Kept in memory only.
+    var shows: [String: ShowSession] = [:]
     private(set) var progress: ScanProgress?
     private(set) var isConnecting = false
     var errorMessage: String?
@@ -315,6 +328,22 @@ final class RecapModel {
             // Other settings may have changed while recounting.
             results[guildID] = recounted.catchingUp(with: store)
         }
+    }
+
+    /// The host's Discord user ID, whose messages never count as votes. There's no host sign-in yet, so nobody is skipped.
+    static let showHostID = ""
+
+    /// Starts (or restarts) a server's awards show from its current results and settings.
+    func startShow(guildID: String) {
+        guard let results = results[guildID] else { return }
+        shows[guildID] = ShowSession(show: results.makeShow(hostID: Self.showHostID), haikus: results.haikus)
+    }
+
+    /// Changes a running show in place. Does nothing when the server has no show.
+    func updateShow(guildID: String, _ change: (inout ShowSession) -> Void) {
+        guard var session = shows[guildID] else { return }
+        change(&session)
+        shows[guildID] = session
     }
 
     /// Deletes the saved archive so the next scan starts fresh.

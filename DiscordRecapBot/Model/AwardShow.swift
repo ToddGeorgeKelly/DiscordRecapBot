@@ -231,6 +231,30 @@ nonisolated struct AwardShow: Sendable {
         }
     }
 
+    /// The tile for this award, if it's on the grid.
+    func tile(_ awardID: String) -> Tile? {
+        tiles.lazy.flatMap(\.tiles).first { $0.id == awardID }
+    }
+
+    /// Everyone who can predict: not a bot, not hidden, not the host. Sorted by name, for the host's voter picker.
+    var voters: [Candidate] {
+        candidates.filter { $0.id != hostID }.sorted { ($0.names.first ?? $0.id, $0.id) < ($1.names.first ?? $1.id, $1.id) }
+    }
+
+    /// The next people below the winners, best first. "Least" awards count up from the bottom; nobody with zero
+    /// is a runner-up unless zero can win.
+    func runnersUp(for awardID: String, count: Int = 4) -> [Leaderboard.Entry] {
+        guard let award = awards.first(where: { $0.id == awardID }),
+              let board = boards.first(where: { $0.id == award.boardID }) else { return [] }
+        let winnerIDs = Set((winners[awardID] ?? []).map(\.id))
+        let ordered: [Leaderboard.Entry] = switch award.pick {
+        case .most: board.entries.filter { $0.value > 0 }
+        case .least: board.entries.reversed().filter { $0.value > 0 }
+        case .leastAllowingZero: board.entries.reversed()
+        }
+        return Array(ordered.filter { !winnerIDs.contains($0.id) }.prefix(count))
+    }
+
     /// Everyone who voted on a revealed award, ranked by points.
     var scoreboard: [Score] {
         var points: [String: Int] = [:]
@@ -267,7 +291,8 @@ nonisolated struct AwardShow: Sendable {
         return votes.filter { winningPeople.contains($0.value) }.map(\.key)
     }
 
-    private func name(of userID: String) -> String { names[userID] ?? userID }
+    /// A user's display name, or the ID when they're unknown.
+    func name(of userID: String) -> String { names[userID] ?? userID }
 
     /// The first mentioned candidate, else the candidate the whole message names. Nil when nobody (or more than one) matches.
     private func candidate(in content: String) -> String? {

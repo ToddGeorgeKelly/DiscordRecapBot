@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    @State private var model = RecapModel()
+    let model: RecapModel
     @State private var selection: SidebarItem?
 
     /// The saved server the selection belongs to.
@@ -20,7 +20,7 @@ struct ContentView: View {
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .omitted, .manageAwards, .customAwards, .nsfwChannels, .haikus, nil: nil
+        case .omitted, .manageAwards, .customAwards, .awardShow, .nsfwChannels, .haikus, nil: nil
         }
     }
 
@@ -46,6 +46,8 @@ struct ContentView: View {
                                  suggestedEmoji: results.boards.first { $0.id == "topReactionEmojis" }?.entries.prefix(30).map(\.id) ?? []) {
                     model.setCustomAwards($0, guildID: guildID)
                 }
+            } else if selection?.page == .awardShow, let results, let guildID = selection?.guildID {
+                AwardShowHostView(model: model, guildID: guildID, serverName: results.archive.guildName)
             } else if selection?.page == .nsfwChannels, let results, let guildID = selection?.guildID {
                 NSFWChannelsView(channels: results.archive.channels, selected: results.nsfwChannelIDs,
                                  isOverridden: results.nsfwOverride != nil) {
@@ -69,5 +71,5 @@ struct ContentView: View {
 }
 
 #Preview {
-    ContentView()
+    ContentView(model: RecapModel())
 }

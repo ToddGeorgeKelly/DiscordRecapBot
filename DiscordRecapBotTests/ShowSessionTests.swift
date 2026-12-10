@@ -1,0 +1,269 @@
+import Foundation
+import Testing
+@testable import DiscordRecapBot
+
+/// Running the show on stage: which screen is up, the host's buttons, the finale, and what the stage draws.
+struct ShowSessionTests {
+
+    let game = AwardShowTests()
+
+    func haiku(_ id: String) -> Haiku.Found {
+        Haiku.Found(messageID: id, lines: ["a", "b", "c"], author: "Alice", authorID: "alice", channel: "#general", date: .now)
+    }
+
+    func session(haikus: [Haiku.Found] = []) -> ShowSession {
+        ShowSession(show: game.show(), haikus: haikus)
+    }
+
+    // MARK: Award show additions
+
+    @Test func votersAreEveryoneButBotsHiddenPeopleAndTheHostSortedByName() {
+        let show = game.show(hidden: ["dana"])
+        #expect(show.voters.map(\.id) == ["alice", "bob", "carl", "eve", "fred", "gina"])
+        #expect(show.voters.first?.names == ["Alice"])
+    }
+
+    @Test func runnersUpAreTheNextFourAfterTheWinners() {
+        let show = AwardShow(boards: [
+            game.board("messages", [("alice", 9), ("bob", 8), ("carl", 7), ("dana", 6), ("eve", 5), ("fred", 4), ("gina", 0)]),
+            game.board("weekend", [("bob", 7), ("carl", 7), ("alice", 2), ("dana", 0)]),
+            game.board("averageLength", [("alice", 40), ("bob", 9), ("carl", 3), ("dana", 3), ("eve", 0)]),
+        ], afterHoursBoards: [], users: game.users, hidden: [], hostID: "host")
+        #expect(show.runnersUp(for: "yapper").map(\.id) == ["bob", "carl", "dana", "eve"])
+        // Tied winners aren't runners-up, and nobody with zero is.
+        #expect(show.runnersUp(for: "weekend").map(\.id) == ["alice"])
+        // "Least" awards count up from the bottom, skipping zeros.
+        #expect(show.runnersUp(for: "few_words").map(\.id) == ["bob", "alice"])
+        #expect(show.runnersUp(for: "nope").isEmpty)
+    }
+
+    @Test func aTileCanBeLookedUpAndNamesResolved() {
+        let show = game.show()
+        #expect(show.tile("yapper")?.award.name == "Certified Yapper")
+        #expect(show.tile("nope") == nil)
+        #expect(show.name(of: "bob") == "Bob")
+        #expect(show.name(of: "stranger") == "stranger")
+    }
+
+    // MARK: Screens
+
+    @Test func pickingAnUnrunTileOpensVotesAndZoomsIn() {
+        var session = session()
+        #expect(session.screen == .grid)
+        do { let result = session.select("yapper"); #expect(result) }
+        #expect(session.screen == .award("yapper"))
+        #expect(session.show.predicting == "yapper")
+        #expect(session.currentTile?.state == .predicting)
+    }
+
+    @Test func anotherTileCantOpenWhileOneIsPredictingButThePredictingOneCanBeRevisited() {
+        var session = session()
+        session.select("yapper")
+        session.backToGrid()
+        #expect(session.screen == .grid)
+        #expect(session.show.predicting == "yapper", "going back keeps the votes open")
+        do { let result = session.select("weekend"); #expect(result == false) }
+        #expect(session.screen == .grid)
+        do { let result = session.select("yapper"); #expect(result) }
+        #expect(session.screen == .award("yapper"))
+    }
+
+    @Test func aRevealedTileCanBeViewedAgainWithoutReopeningVotes() {
+        var session = session()
+        session.select("yapper")
+        session.reveal()
+        session.backToGrid()
+        do { let result = session.select("yapper"); #expect(result) }
+        #expect(session.screen == .award("yapper"))
+        #expect(session.currentTile?.state == .revealed)
+        #expect(session.show.predicting == nil)
+    }
+
+    @Test func revealOnlyWorksOnThePredictingAwardScreen() {
+        var session = session()
+        session.select("yapper")
+        session.backToGrid()
+        session.reveal()
+        #expect(session.show.predicting == "yapper", "no reveal from the grid")
+        session.select("yapper")
+        session.reveal()
+        #expect(session.currentTile?.state == .revealed)
+        #expect(session.screen == .award("yapper"))
+    }
+
+    @Test func runAgainFromTheGridResetsTheTile() {
+        var session = session()
+        session.select("yapper")
+        session.reveal()
+        session.backToGrid()
+        session.runAgain("yapper")
+        #expect(session.show.tile("yapper")?.state == .notRun)
+        #expect(session.screen == .grid)
+    }
+
+    @Test func runAgainOnTheAwardScreenReopensVotes() {
+        var session = session()
+        session.select("yapper")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        session.reveal()
+        session.runAgain("yapper")
+        #expect(session.screen == .award("yapper"))
+        #expect(session.currentTile?.state == .predicting)
+        #expect(session.show.votes.isEmpty)
+    }
+
+    @Test func spaceRevealsThenGoesBackToTheGrid() {
+        var session = session()
+        session.advance()
+        #expect(session.screen == .grid, "nothing to do on the grid")
+        session.select("yapper")
+        session.advance()
+        #expect(session.currentTile?.state == .revealed)
+        session.advance()
+        #expect(session.screen == .grid)
+    }
+
+    // MARK: Predictions typed in by the host
+
+    @Test func enteringAPredictionSaysWhoItMatched() {
+        var session = session()
+        do { let result = session.enterPrediction(voterID: "bob", text: "alice"); #expect(result == nil, "votes aren't open yet") }
+        session.select("yapper")
+        do { let result = session.enterPrediction(voterID: "bob", text: "alice"); #expect(result == "Alice") }
+        do { let result = session.enterPrediction(voterID: "carl", text: "<@dana>"); #expect(result == "Dana") }
+        do { let result = session.enterPrediction(voterID: "dana", text: "who knows"); #expect(result == nil) }
+        #expect(session.show.votes == ["bob": "alice", "carl": "dana"])
+    }
+
+    @Test func aLaterPredictionReplacesTheEarlierOne() {
+        var session = session()
+        session.select("yapper")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        session.enterPrediction(voterID: "bob", text: "carl")
+        #expect(session.show.votes == ["bob": "carl"])
+    }
+
+    // MARK: Finale
+
+    @Test func finaleHaikusPlayInTheOrderTheHostPickedThem() {
+        var session = session(haikus: [haiku("1"), haiku("2"), haiku("3")])
+        session.toggleHaiku("3")
+        session.toggleHaiku("1")
+        session.toggleHaiku("2")
+        session.toggleHaiku("2") // unpicked
+        #expect(session.finaleHaikus.map(\.id) == ["3", "1"])
+        #expect(session.isPicked("1"))
+        #expect(!session.isPicked("2"))
+    }
+
+    @Test func finaleShowsEachHaikuThenTheScoreboard() {
+        var session = session(haikus: [haiku("1"), haiku("2")])
+        session.toggleHaiku("1")
+        session.toggleHaiku("2")
+        session.startFinale()
+        #expect(session.screen == .haiku(0))
+        #expect(session.currentHaiku?.id == "1")
+        session.advance()
+        #expect(session.screen == .haiku(1))
+        session.previous()
+        #expect(session.screen == .haiku(0))
+        session.previous()
+        #expect(session.screen == .haiku(0), "can't go back past the first")
+        session.advance()
+        session.advance()
+        #expect(session.screen == .scoreboard)
+        session.advance()
+        #expect(session.screen == .scoreboard)
+        session.previous()
+        #expect(session.screen == .haiku(1))
+    }
+
+    @Test func finaleWithNoHaikusGoesStraightToTheScoreboard() {
+        var session = session()
+        session.startFinale()
+        #expect(session.screen == .scoreboard)
+        session.previous()
+        #expect(session.screen == .scoreboard)
+    }
+
+    @Test func startingTheFinaleLeavesAPredictingTileOpen() {
+        var session = session()
+        session.select("yapper")
+        session.startFinale()
+        #expect(session.screen == .scoreboard)
+        #expect(session.show.predicting == "yapper")
+    }
+
+    // MARK: Status
+
+    @Test func statusDescribesWhatsOnStage() {
+        var session = session(haikus: [haiku("1")])
+        #expect(session.status == "The grid")
+        session.select("yapper")
+        #expect(session.status == "🗣️ Certified Yapper: taking predictions (0 votes)")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        #expect(session.status == "🗣️ Certified Yapper: taking predictions (1 vote)")
+        session.reveal()
+        #expect(session.status == "🗣️ Certified Yapper: revealed")
+        session.toggleHaiku("1")
+        session.startFinale()
+        #expect(session.status == "Finale: haiku 1 of 1")
+        session.advance()
+        #expect(session.status == "Finale: scoreboard")
+    }
+
+    // MARK: Stage helpers
+
+    @Test func initialsTakeTheFirstLetterOfUpToTwoWords() {
+        #expect(AwardShow.initials("Alice Smith") == "AS")
+        #expect(AwardShow.initials("bob") == "B")
+        #expect(AwardShow.initials("ally_cat") == "AC")
+        #expect(AwardShow.initials("Mary Jane Watson") == "MJ")
+        #expect(AwardShow.initials("Alice & Bob") == "AB")
+        #expect(AwardShow.initials("  ") == "?")
+        #expect(AwardShow.initials("🦊 Fox") == "F")
+        #expect(AwardShow.initials("🦊") == "🦊")
+    }
+
+    @Test func valuesShowWholeNumbersPlainAndOthersToOnePlace() {
+        #expect(AwardShow.format(1234) == 1234.formatted())
+        #expect(AwardShow.format(42.56) == 42.6.formatted(.number.precision(.fractionLength(1))))
+    }
+
+    // MARK: From server results
+
+    @Test func serverResultsHideOmittedAndFormerMembers() {
+        let stats = RecapStatsTests()
+        var server = stats.archive([stats.message("1", by: "alice"), stats.message("2", by: "bob")])
+        server.memberIDs = ["alice", "carl"]
+        var results = ServerResults(archive: server, omitted: ["carl"], nsfwOverride: nil)
+        #expect(results.hidden == ["carl"])
+        results.setOmitsFormerMembers(true)
+        #expect(results.hidden == ["carl", "bob"])
+    }
+
+    @Test func aShowFromServerResultsUsesItsRenamesSettingsAndHiddenPeople() {
+        let stats = RecapStatsTests()
+        let server = stats.archive([stats.message("1", by: "alice"), stats.message("2", by: "bob"), stats.message("3", by: "bob")])
+        var custom = CustomAwardSettings()
+        custom.renames["yapper"] = Award.Rename(name: "Chatterbox")
+        let results = ServerResults(archive: server, omitted: ["carl"], nsfwOverride: nil,
+                                    awardSettings: AwardSettings(overrides: ["weekend": .hide]), customAwards: custom)
+        let show = results.makeShow(hostID: "")
+        #expect(show.tile("yapper")?.award.name == "Chatterbox")
+        #expect(show.tile("yapper")?.winners.map(\.id) == ["bob"])
+        #expect(show.tile("weekend") == nil)
+        #expect(!show.voters.map(\.id).contains("carl"))
+        #expect(show.includesAfterHours == false, "no NSFW channels")
+    }
+
+    @Test func aShowIncludesAfterHoursWhenTheServerHasNSFWChannels() {
+        let stats = RecapStatsTests()
+        var server = stats.archive([stats.message("1", by: "alice", channel: "spicy")])
+        server.channels.append(ArchivedChannel(id: "spicy", name: "spicy", status: .complete, isNSFW: true))
+        let results = ServerResults(archive: server, omitted: [], nsfwOverride: nil)
+        let show = results.makeShow(hostID: "")
+        #expect(show.includesAfterHours)
+        #expect(show.tiles.last?.column == .afterHours)
+    }
+}

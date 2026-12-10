@@ -7,6 +7,7 @@ struct SidebarItem: Hashable {
         case omitted
         case manageAwards
         case customAwards
+        case awardShow
         case nsfwChannels
         case award(Award.ID)
         case haikus
@@ -110,6 +111,8 @@ struct SidebarView: View {
             .tag(SidebarItem(guildID: guildID, page: .manageAwards))
         Label("Custom awards (\(results.customAwards.awards.count))", systemImage: "wand.and.stars")
             .tag(SidebarItem(guildID: guildID, page: .customAwards))
+        Label("Award show", systemImage: "sparkles.tv")
+            .tag(SidebarItem(guildID: guildID, page: .awardShow))
         group("Awards", guildID: guildID, openByDefault: true) {
             awardRows(results.shownAwards(results.awards), boards: results.boards, guildID: guildID)
         }

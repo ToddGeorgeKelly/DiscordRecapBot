@@ -70,15 +70,15 @@ struct LeaderboardView: View {
     private func awardHeader(_ award: Award) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 14) {
-                Text(award.emoji).font(.system(size: 52))
+                EmojiImage(award.emoji, size: 60)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(award.name).font(.largeTitle.bold())
+                    Text(twemoji: award.name, size: 26).font(.largeTitle.bold())
                     Text(award.goesTo).font(.title3).foregroundStyle(.secondary)
                 }
             }
             if let winner = award.winner(in: [board]) {
                 Label {
-                    Text(winner.label + (winner.detail.map { " · \($0)" } ?? "") + " · " + format(winner.value))
+                    Text(twemoji: winner.label + (winner.detail.map { " · \($0)" } ?? "") + " · " + format(winner.value), size: 17)
                 } icon: {
                     Image(systemName: "trophy.fill").foregroundStyle(.yellow)
                 }
@@ -148,9 +148,9 @@ struct LeaderboardView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 36, alignment: .trailing)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.label)
+                    Text(twemoji: entry.label)
                     if let detail = entry.detail, !detail.isEmpty {
-                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(twemoji: detail, size: 10).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 Spacer()

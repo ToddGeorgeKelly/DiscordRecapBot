@@ -285,7 +285,7 @@ struct AwardShowHostView: View {
 
     private func tileRow(_ tile: AwardShow.Tile, session: ShowSession) -> some View {
         HStack {
-            Text("\(tile.award.emoji)  \(tile.award.name)")
+            Text(twemoji: "\(tile.award.emoji)  \(tile.award.name)")
             Spacer()
             switch tile.state {
             case .notRun:

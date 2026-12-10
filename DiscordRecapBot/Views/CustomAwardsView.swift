@@ -85,7 +85,7 @@ struct CustomAwardsView: View {
 
     private func awardLabel(_ award: Award) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(award.emoji)  \(award.name)")
+            Text(twemoji: "\(award.emoji)  \(award.name)")
             Text(award.goesTo)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -104,7 +104,10 @@ private struct CustomAwardEditor: View {
     var body: some View {
         Form {
             Section("Award") {
-                TextField("Emoji", text: $draft.emoji)
+                HStack {
+                    TextField("Emoji", text: $draft.emoji)
+                    EmojiPreview(emoji: draft.emoji)
+                }
                 TextField("Name", text: $draft.name, prompt: Text("Never Swears"))
                 TextField("Goes to", text: $draft.goesTo, prompt: Text(draft.ruleSummary))
             }
@@ -144,6 +147,7 @@ private struct CustomAwardEditor: View {
         case .emoji:
             HStack {
                 TextField("Emoji", text: $draft.ruleEmoji, prompt: Text("🔥 or :custom_name:"))
+                EmojiPreview(emoji: draft.ruleEmoji)
                 if !suggestedEmoji.isEmpty {
                     Menu("Top Reactions") {
                         ForEach(suggestedEmoji, id: \.self) { emoji in
@@ -183,11 +187,14 @@ private struct RenameAwardEditor: View {
     var body: some View {
         Form {
             Section {
-                TextField("Emoji", text: $rename.emoji, prompt: Text(original.emoji))
+                HStack {
+                    TextField("Emoji", text: $rename.emoji, prompt: Text(original.emoji))
+                    EmojiPreview(emoji: rename.emoji.isEmpty ? original.emoji : rename.emoji)
+                }
                 TextField("Name", text: $rename.name, prompt: Text(original.name))
                 TextField("Goes to", text: $rename.goesTo, prompt: Text(original.goesTo))
             } header: {
-                Text("Rename \(original.emoji) \(original.name)")
+                Text(twemoji: "Rename \(original.emoji) \(original.name)")
             } footer: {
                 Text("Blank fields keep the default. The rule that decides the winner doesn't change.")
                     .foregroundStyle(.secondary)
@@ -213,6 +220,17 @@ private struct RenameAwardEditor: View {
                 }
             }
         }
+    }
+}
+
+/// How a typed emoji will look on the stage and in Discord. Text fields can only show the system's emoji.
+private struct EmojiPreview: View {
+    let emoji: String
+
+    var body: some View {
+        EmojiImage(emoji.isEmpty ? " " : emoji, size: 22)
+            .frame(minWidth: 22, minHeight: 22)
+            .help("How it looks in Discord")
     }
 }
 

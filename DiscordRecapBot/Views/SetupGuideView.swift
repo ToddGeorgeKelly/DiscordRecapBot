@@ -29,6 +29,10 @@ struct SetupGuideView: View {
                 Text("Private channels only get scanned if the bot's role can see them.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                Text("Emoji graphics: Twemoji by Twitter, Inc. and contributors, CC-BY 4.0")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 12)
             }
             .padding(32)
             .frame(maxWidth: 640, alignment: .leading)

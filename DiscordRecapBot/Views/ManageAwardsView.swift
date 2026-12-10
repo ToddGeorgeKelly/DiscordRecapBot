@@ -30,10 +30,12 @@ struct ManageAwardsView: View {
             ForEach(Award.Column.allCases, id: \.self) { column in
                 let awards = column.awards(from: awards)
                 if !awards.isEmpty {
-                    Section(column.title) {
+                    Section {
                         ForEach(awards) { award in
                             row(award)
                         }
+                    } header: {
+                        Text(twemoji: column.title)
                     }
                 }
             }
@@ -48,7 +50,7 @@ struct ManageAwardsView: View {
         let visibility = AwardFilter.visibility(for: award, boards: boards, settings: settings)
         return HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(award.emoji)  \(award.name)")
+                Text(twemoji: "\(award.emoji)  \(award.name)")
                 // Cut statuses already say how many people there are.
                 Text(visibility.isShown || visibility == .hiddenByHost
                      ? "\(count) \(AwardFilter.noun(for: award, count: count)) · \(AwardFilter.status(visibility, for: award))"

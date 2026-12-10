@@ -147,7 +147,7 @@ struct SidebarView: View {
     private func awardRows(_ awards: [Award], boards: [Leaderboard], guildID: String) -> some View {
         ForEach(awards) { award in
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(award.emoji)  \(award.name)")
+                Text(twemoji: "\(award.emoji)  \(award.name)")
                 Text(award.winner(in: boards)?.label ?? "No winner yet")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -159,10 +159,10 @@ struct SidebarView: View {
     private func group<Content: View>(_ title: String, guildID: String, openByDefault: Bool,
                                       @ViewBuilder content: @escaping () -> Content) -> some View {
         let key = "\(guildID)/\(title)"
-        return DisclosureGroup(title, isExpanded: Binding(
+        return DisclosureGroup(isExpanded: Binding(
             get: { toggledGroups.contains(key) != openByDefault },
             set: { if $0 == openByDefault { toggledGroups.remove(key) } else { toggledGroups.insert(key) } }),
-            content: content)
+            content: content) { Text(twemoji: title) }
     }
 
     @ViewBuilder

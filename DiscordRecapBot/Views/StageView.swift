@@ -57,7 +57,7 @@ struct StageContent: View {
                                             removal: .opacity))
             } else {
                 VStack(spacing: 24) {
-                    Text("🏆").font(.system(size: 160))
+                    EmojiImage("🏆", size: 176)
                     Text("\(serverName) Awards").font(.system(size: 80, weight: .bold))
                     Text("Starting soon").font(.system(size: 40)).foregroundStyle(.white.opacity(0.6))
                 }
@@ -97,7 +97,7 @@ private struct StageGrid: View {
     var body: some View {
         VStack(spacing: 28) {
             VStack(spacing: 6) {
-                Text("🏆 \(serverName) Awards")
+                Text(twemoji: "🏆 \(serverName) Awards", size: 56)
                     .font(.system(size: 56, weight: .heavy))
                 Text(show.progress)
                     .font(.system(size: 26, weight: .medium))
@@ -108,7 +108,7 @@ private struct StageGrid: View {
                 ForEach(show.tiles) { column in
                     let hovered = hoveredColumn == column.column
                     VStack(spacing: 12) {
-                        Text(column.column.title)
+                        Text(twemoji: column.column.title, size: 22)
                             .font(.system(size: 22, weight: .bold))
                             .textCase(.uppercase)
                             .foregroundStyle(column.column.color)
@@ -157,21 +157,21 @@ private struct StageTile: View {
         VStack(spacing: 4) {
             switch tile.state {
             case .notRun, .predicting:
-                Text(tile.award.emoji).font(.system(size: 40))
-                Text(tile.award.name)
+                EmojiImage(tile.award.emoji, size: 46)
+                Text(twemoji: tile.award.name, size: 17)
                     .font(.system(size: 17, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             case .revealed:
-                Text(tile.award.name)
+                Text(twemoji: tile.award.name, size: 13)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.white.opacity(0.6))
                     .lineLimit(1)
-                Text(tile.winners.map(\.label).formatted(.list(type: .and)))
+                Text(twemoji: tile.winners.map(\.label).formatted(.list(type: .and)), size: 20)
                     .font(.system(size: 20, weight: .bold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                Text(tile.guessersLine)
+                Text(twemoji: tile.guessersLine, size: 13)
                     .font(.system(size: 13))
                     .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.5) : .green)
                     .lineLimit(1)
@@ -239,11 +239,11 @@ private struct StageAward: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text(tile.award.emoji).font(.system(size: 120))
-            Text(tile.award.name)
+            EmojiImage(tile.award.emoji, size: 136)
+            Text(twemoji: tile.award.name, size: 76)
                 .font(.system(size: 76, weight: .heavy))
                 .multilineTextAlignment(.center)
-            Text(tile.award.goesTo)
+            Text(twemoji: tile.award.goesTo, size: 36)
                 .font(.system(size: 36))
                 .foregroundStyle(.white.opacity(0.7))
             Spacer(minLength: 8)
@@ -327,7 +327,7 @@ private struct StageAward: View {
             Text("Who's taking it home? Post your prediction!")
                 .font(.system(size: 44, weight: .semibold))
             if let tally = show.tally {
-                Text("Leading: \(tally.leaders.formatted(.list(type: .and)))")
+                Text(twemoji: "Leading: \(tally.leaders.formatted(.list(type: .and)))", size: 56)
                     .font(.system(size: 56, weight: .bold))
                     .foregroundStyle(.yellow)
                     .contentTransition(.opacity)
@@ -364,7 +364,7 @@ private struct StageAward: View {
                             .padding(.vertical, 6)
                     }
                     ForEach(shown, id: \.self) { name in
-                        Text("✓ \(name)")
+                        Text(twemoji: "✓ \(name)", size: 24)
                             .font(.system(size: 24, weight: .semibold))
                             .lineLimit(1)
                             .frame(maxWidth: 260)
@@ -399,7 +399,7 @@ private struct StageAward: View {
                 }
                 .opacity(0.85)
             }
-            Text(tile.guessersLine)
+            Text(twemoji: tile.guessersLine, size: 32)
                 .font(.system(size: 32, weight: .semibold))
                 .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.6) : .green)
                 .opacity(phase == .guessers ? 1 : 0)
@@ -565,7 +565,7 @@ private struct StagePerson: View {
             AvatarCircle(userID: entry.people.count == 1 ? entry.people[0] : nil, name: entry.label, colorID: entry.id, size: size)
                 .overlay { Circle().strokeBorder(highlight ? .yellow : .white.opacity(0.3), lineWidth: highlight ? 6 : 2) }
                 .shadow(color: highlight ? .yellow.opacity(0.5) : .clear, radius: 24)
-            Text(entry.label)
+            Text(twemoji: entry.label, size: nameSize)
                 .font(.system(size: nameSize, weight: highlight ? .heavy : .semibold))
                 .lineLimit(1)
             Text(AwardShow.format(entry.value) + (entry.detail.map { " · \($0)" } ?? ""))
@@ -593,18 +593,18 @@ private struct StageHaiku: View {
 
     var body: some View {
         VStack(spacing: 48) {
-            Text("🌸 Accidental Haikus")
+            Text(twemoji: "🌸 Accidental Haikus", size: 44)
                 .font(.system(size: 44, weight: .bold))
                 .foregroundStyle(.pink)
             VStack(spacing: 18) {
                 ForEach(Array(haiku.lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
+                    Text(twemoji: line, size: 76)
                         .font(.system(size: 76, design: .serif))
                         .italic()
                         .multilineTextAlignment(.center)
                 }
             }
-            Text("— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .omitted))")
+            Text(twemoji: "— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .omitted))", size: 34)
                 .font(.system(size: 34))
                 .foregroundStyle(.white.opacity(0.7))
             Text("\(number) / \(of)")
@@ -620,7 +620,7 @@ private struct StageScoreboard: View {
 
     var body: some View {
         VStack(spacing: 36) {
-            Text("🔮 Prediction Scoreboard")
+            Text(twemoji: "🔮 Prediction Scoreboard", size: 72)
                 .font(.system(size: 72, weight: .heavy))
             if scores.isEmpty {
                 Text("Nobody made a prediction")
@@ -648,7 +648,7 @@ private struct StageScoreboard: View {
                 .foregroundStyle(medal(score.rank))
                 .frame(width: 70, alignment: .trailing)
             AvatarCircle(userID: score.id, name: score.name, colorID: score.id, size: 64)
-            Text(score.name)
+            Text(twemoji: score.name, size: 38)
                 .font(.system(size: 38, weight: score.rank == 1 ? .heavy : .semibold))
                 .lineLimit(1)
             Spacer()

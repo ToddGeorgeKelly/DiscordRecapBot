@@ -8,7 +8,7 @@ struct HaikuListView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("🌸 Accidental Haikus").font(.largeTitle.bold())
+                    Text(twemoji: "🌸 Accidental Haikus", size: 26).font(.largeTitle.bold())
                     Text("Messages that happen to fall into 5-7-5 syllables. Syllables are counted by spelling, so a few may be off by one.")
                         .foregroundStyle(.secondary)
                 }
@@ -32,10 +32,10 @@ struct HaikuListView: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(haiku.lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.title3).italic()
+                    Text(twemoji: line, size: 15).font(.title3).italic()
                 }
             }
-            Text("— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .shortened))")
+            Text(twemoji: "— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .shortened))", size: 12)
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }

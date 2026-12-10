@@ -13,7 +13,7 @@ struct LeaderboardView: View {
 
     /// nil until the user picks; until then, follow the award.
     @State private var chosenOrder: Order?
-    private var order: Order { chosenOrder ?? (award?.pick == .least ? .least : .most) }
+    private var order: Order { chosenOrder ?? (award.map { $0.pick == .most } == false ? .least : .most) }
     @State private var limit = 15
     @State private var hidingZeros = false
 

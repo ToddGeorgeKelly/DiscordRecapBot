@@ -117,6 +117,24 @@ nonisolated struct ArchiveStore: Sendable {
         try encoder.encode(settings).write(to: awardSettingsURL(guildID: guildID), options: .atomic)
     }
 
+    private func customAwardsURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-custom-awards.json")
+    }
+
+    /// The host's custom awards and renamed built-ins for this server. Empty when never saved.
+    func customAwards(guildID: String) -> CustomAwardSettings {
+        guard let data = try? Data(contentsOf: customAwardsURL(guildID: guildID)),
+              let settings = try? JSONDecoder().decode(CustomAwardSettings.self, from: data) else { return CustomAwardSettings() }
+        return settings
+    }
+
+    func saveCustomAwards(_ settings: CustomAwardSettings, guildID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(settings).write(to: customAwardsURL(guildID: guildID), options: .atomic)
+    }
+
     func delete(guildID: String) throws {
         let file = url(guildID: guildID)
         if FileManager.default.fileExists(atPath: file.path) {

@@ -3,7 +3,7 @@ import Foundation
 extension Award {
     /// A themed column on the awards show grid. Every award belongs to exactly one.
     nonisolated enum Column: String, CaseIterable, Sendable {
-        case volumeAndTiming, crowdFavorites, style, accidental, pairs, leastOfUs, afterHours
+        case volumeAndTiming, crowdFavorites, style, accidental, pairs, leastOfUs, houseRules, afterHours
 
         var title: String {
             switch self {
@@ -13,11 +13,12 @@ extension Award {
             case .accidental: "Accidental"
             case .pairs: "Pairs"
             case .leastOfUs: "The Least Of Us"
+            case .houseRules: "House Rules"
             case .afterHours: "🔞 After Hours"
             }
         }
 
-        /// Award IDs in this column, top to bottom.
+        /// Built-in award IDs in this column, top to bottom. House Rules holds the host's custom awards instead.
         var awardIDs: [String] {
             switch self {
             case .volumeAndTiming:
@@ -28,21 +29,27 @@ extension Award {
                 ["accidental_poet", "pangram", "palindrome", "keyboard_smash", "nice", "talking_to_myself", "trendsetter", "emoji_trendsetter"]
             case .pairs: ["duo", "jinx"]
             case .leastOfUs: ["few_words", "tough_crowd", "ghost"]
+            case .houseRules: []
             case .afterHours: Award.afterHours.map(\.id)
             }
         }
     }
 
     nonisolated var column: Column? {
-        Column.allCases.first { $0.awardIDs.contains(id) }
+        if isCustom { return .houseRules }
+        return Column.allCases.first { $0.awardIDs.contains(id) }
     }
 }
 
 extension Award.Column {
-    /// The awards in this column, top to bottom.
-    nonisolated var awards: [Award] {
-        let all = Award.all + Award.afterHours
-        return awardIDs.compactMap { id in all.first { $0.id == id } }
+    /// The built-in awards in this column, top to bottom.
+    nonisolated var awards: [Award] { awards(from: Award.all + Award.afterHours) }
+
+    /// This column's awards out of a server's full set (renamed built-ins plus custom awards), top to bottom.
+    /// Custom awards keep the order the host made them in.
+    nonisolated func awards(from catalog: [Award]) -> [Award] {
+        if self == .houseRules { return catalog.filter(\.isCustom) }
+        return awardIDs.compactMap { id in catalog.first { $0.id == id } }
     }
 }
 
@@ -135,12 +142,13 @@ nonisolated struct AwardShow: Sendable {
     private var revealed: [String: [String: String]] = [:]
 
     /// `hidden` is everyone left out of the results (omitted, and former members if the host hides them); they can't win.
+    /// `awards` is the server's full set: built-ins with the host's renames, custom awards, and After Hours.
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
-         awardSettings: AwardSettings = AwardSettings()) {
+         awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours) {
         let allBoards = boards + afterHoursBoards
         self.boards = allBoards
         self.awardSettings = awardSettings
-        awards = Award.all + Award.afterHours
+        self.awards = awards
         var winners: [String: [Leaderboard.Entry]] = [:]
         for award in awards {
             guard let top = award.winner(in: allBoards),
@@ -212,8 +220,9 @@ nonisolated struct AwardShow: Sendable {
     /// The grid: columns in show order, each with its tiles. Empty columns are left out.
     var tiles: [ColumnTiles] {
         Award.Column.allCases.compactMap { column in
-            let tiles = column.awardIDs.compactMap { id -> Tile? in
-                guard isOnGrid(id), let award = awards.first(where: { $0.id == id }) else { return nil }
+            let tiles = column.awards(from: awards).compactMap { award -> Tile? in
+                let id = award.id
+                guard isOnGrid(id) else { return nil }
                 let state: TileState = predicting == id ? .predicting : revealed[id] != nil ? .revealed : .notRun
                 return Tile(award: award, state: state, winners: winners[id] ?? [],
                             correctGuessers: correctGuessers(for: id).map(name(of:)).sorted())
@@ -249,7 +258,7 @@ nonisolated struct AwardShow: Sendable {
     private func isOnGrid(_ awardID: String) -> Bool {
         guard winners[awardID] != nil, let award = awards.first(where: { $0.id == awardID }) else { return false }
         return AwardFilter.visibility(for: award, boards: boards, settings: awardSettings).isShown
-            && (includesAfterHours || !Award.afterHours.contains { $0.id == awardID })
+            && (includesAfterHours || award.column != .afterHours)
     }
 
     private func correctGuessers(for awardID: String) -> [String] {

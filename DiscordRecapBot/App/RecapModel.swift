@@ -21,15 +21,26 @@ nonisolated struct ServerResults: Sendable {
     var nsfwChannelIDs: Set<String> { archive.nsfwChannelIDs(override: nsfwOverride) }
     /// Which awards the host cuts or forces.
     private(set) var awardSettings = AwardSettings()
+    /// The host's custom awards and renamed built-ins.
+    private(set) var customAwards = CustomAwardSettings()
+    /// Boards behind the custom awards, before omitting people. Part of `boards`, so they show in Raw Stats.
+    private var allCustomBoards: [Leaderboard] = []
+
+    /// Built-in awards as renamed, then custom awards.
+    var awards: [Award] { customAwards.mainAwards }
+    /// The 🔞 After Hours awards as renamed.
+    var afterHoursAwards: [Award] { customAwards.afterHoursAwards }
 
     init(archive: ServerArchive, omitted: Set<String>, omitsFormerMembers: Bool = false, nsfwOverride: Set<String>?,
-         awardSettings: AwardSettings = AwardSettings()) {
+         awardSettings: AwardSettings = AwardSettings(), customAwards: CustomAwardSettings = CustomAwardSettings()) {
         self.archive = archive
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
         self.omitted = omitted
         self.omitsFormerMembers = omitsFormerMembers
         self.awardSettings = awardSettings
+        self.customAwards = customAwards
+        allCustomBoards = CustomAwardStats.boards(for: archive, awards: customAwards.awards)
         setNSFWChannels(nsfwOverride)
     }
 
@@ -47,11 +58,27 @@ nonisolated struct ServerResults: Sendable {
         awardSettings = settings
     }
 
+    /// Applies new custom awards and renames. Recounts the custom boards only when the custom awards changed.
+    mutating func setCustomAwards(_ settings: CustomAwardSettings) {
+        let recount = settings.awards != customAwards.awards
+        customAwards = settings
+        guard recount else { return }
+        allCustomBoards = CustomAwardStats.boards(for: archive, awards: settings.awards)
+        setOmitted(omitted)
+    }
+
+    /// These results with new custom awards, recounted off the main actor (a pass over every message).
+    @concurrent static func applying(_ settings: CustomAwardSettings, to results: ServerResults) async -> ServerResults {
+        var results = results
+        results.setCustomAwards(settings)
+        return results
+    }
+
     /// Hides these people everywhere; their messages still count toward everyone else's numbers.
     mutating func setOmitted(_ userIDs: Set<String>) {
         omitted = userIDs
         let hidden = omitsFormerMembers ? userIDs.union(archive.formerMemberIDs) : userIDs
-        boards = allBoards.map { $0.omitting(hidden) }
+        boards = (allBoards + allCustomBoards).map { $0.omitting(hidden) }
         haikus = allHaikus.filter { !hidden.contains($0.authorID) }
         afterHoursBoards = allAfterHoursBoards.map { $0.omitting(hidden) }
     }
@@ -83,7 +110,8 @@ nonisolated struct ServerResults: Sendable {
         self.init(archive: archive, omitted: store.omitted(guildID: archive.guildID),
                   omitsFormerMembers: store.omitsFormerMembers(guildID: archive.guildID),
                   nsfwOverride: store.nsfwOverride(guildID: archive.guildID),
-                  awardSettings: store.awardSettings(guildID: archive.guildID))
+                  awardSettings: store.awardSettings(guildID: archive.guildID),
+                  customAwards: store.customAwards(guildID: archive.guildID))
     }
 
     /// Reapplies any settings the host saved while these results were being built. Doesn't recompute the main leaderboards.
@@ -97,6 +125,7 @@ nonisolated struct ServerResults: Sendable {
         let nsfwOverride = store.nsfwOverride(guildID: guildID)
         if results.nsfwOverride != nsfwOverride { results.setNSFWChannels(nsfwOverride) }
         results.setAwardSettings(store.awardSettings(guildID: guildID))
+        results.setCustomAwards(store.customAwards(guildID: guildID))
         return results
     }
 }
@@ -123,6 +152,8 @@ final class RecapModel {
     private var scanTask: Task<Void, Never>?
     /// Servers whose results are being built in the background.
     private var loads = LoadTracker()
+    /// Servers whose custom awards are being recounted in the background; only the newest edit's recount is kept.
+    private var customAwardRecounts = LoadTracker()
     private let store = ArchiveStore.standard
 
     var isScanning: Bool { scanTask != nil }
@@ -257,6 +288,32 @@ final class RecapModel {
             try store.saveAwardSettings(settings, guildID: guildID)
         } catch {
             errorMessage = "Couldn't save the award settings: \(error.localizedDescription)"
+        }
+    }
+
+    /// Saves this server's custom awards and renames. Renames apply right away; changed custom awards are
+    /// recounted in the background, since that reads every message.
+    func setCustomAwards(_ settings: CustomAwardSettings, guildID: String) {
+        do {
+            try store.saveCustomAwards(settings, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the custom awards: \(error.localizedDescription)"
+        }
+        // A load still running picks the saved file up when it catches up.
+        guard let current = results[guildID] else { return }
+        guard settings.awards != current.customAwards.awards else {
+            results[guildID]?.setCustomAwards(settings)
+            return
+        }
+        guard let ticket = customAwardRecounts.start(guildID, replacing: true) else { return }
+        let store = store
+        Task {
+            let recounted = await ServerResults.applying(settings, to: current)
+            // Dropped if a newer edit replaced it, or a scan replaced the archive it counted.
+            guard customAwardRecounts.finish(ticket, guildID: guildID),
+                  let latest = results[guildID], latest.archive.lastUpdated == current.archive.lastUpdated else { return }
+            // Other settings may have changed while recounting.
+            results[guildID] = recounted.catchingUp(with: store)
         }
     }
 

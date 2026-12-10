@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Cut awards with too little data, and force any award shown or hidden. Applies to the sidebar and the show.
 struct ManageAwardsView: View {
+    /// The server's awards: built-ins as renamed, custom awards, and After Hours.
+    let awards: [Award]
     /// Every board after omitting people, After Hours included.
     let boards: [Leaderboard]
     let settings: AwardSettings
@@ -26,9 +28,12 @@ struct ManageAwardsView: View {
             }
 
             ForEach(Award.Column.allCases, id: \.self) { column in
-                Section(column.title) {
-                    ForEach(column.awards) { award in
-                        row(award)
+                let awards = column.awards(from: awards)
+                if !awards.isEmpty {
+                    Section(column.title) {
+                        ForEach(awards) { award in
+                            row(award)
+                        }
                     }
                 }
             }
@@ -75,7 +80,7 @@ struct ManageAwardsView: View {
     let entries = { (values: [Double]) in
         values.enumerated().map { Leaderboard.Entry(id: "p\($0.offset)", label: "Person \($0.offset)", value: $0.element) }
     }
-    ManageAwardsView(boards: [
+    ManageAwardsView(awards: Award.all + Award.afterHours, boards: [
         Leaderboard(id: "messages", title: "Messages", blurb: "", category: .activity, entries: entries([120, 80, 40, 9])),
         Leaderboard(id: "nightOwl", title: "Night owl", blurb: "", category: .timing, entries: entries([12, 3, 1])),
         Leaderboard(id: "earlyBird", title: "Early bird", blurb: "", category: .timing, entries: entries([4, 2])),

@@ -11,7 +11,8 @@ struct ContentView: View {
 
     private var selectedAward: Award? {
         guard case .award(let id) = selection?.page else { return nil }
-        return (Award.all + Award.afterHours).first { $0.id == id }
+        let awards = results.map { $0.awards + $0.afterHoursAwards } ?? Award.all + Award.afterHours
+        return awards.first { $0.id == id }
     }
 
     private var selectedBoard: Leaderboard? {
@@ -19,7 +20,7 @@ struct ContentView: View {
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .omitted, .manageAwards, .nsfwChannels, .haikus, nil: nil
+        case .omitted, .manageAwards, .customAwards, .nsfwChannels, .haikus, nil: nil
         }
     }
 
@@ -36,8 +37,14 @@ struct ContentView: View {
                     model.setOmitted($0, guildID: guildID)
                 }
             } else if selection?.page == .manageAwards, let results, let guildID = selection?.guildID {
-                ManageAwardsView(boards: results.boards + results.afterHoursBoards, settings: results.awardSettings) {
+                ManageAwardsView(awards: results.awards + results.afterHoursAwards, boards: results.boards + results.afterHoursBoards,
+                                 settings: results.awardSettings) {
                     model.setAwardSettings($0, guildID: guildID)
+                }
+            } else if selection?.page == .customAwards, let results, let guildID = selection?.guildID {
+                CustomAwardsView(settings: results.customAwards, channels: results.archive.channels,
+                                 suggestedEmoji: results.boards.first { $0.id == "topReactionEmojis" }?.entries.prefix(30).map(\.id) ?? []) {
+                    model.setCustomAwards($0, guildID: guildID)
                 }
             } else if selection?.page == .nsfwChannels, let results, let guildID = selection?.guildID {
                 NSFWChannelsView(channels: results.archive.channels, selected: results.nsfwChannelIDs,

@@ -6,6 +6,7 @@ struct SidebarItem: Hashable {
     enum Page: Hashable {
         case omitted
         case manageAwards
+        case customAwards
         case nsfwChannels
         case award(Award.ID)
         case haikus
@@ -107,8 +108,10 @@ struct SidebarView: View {
             .tag(SidebarItem(guildID: guildID, page: .omitted))
         Label("Manage awards", systemImage: "slider.horizontal.3")
             .tag(SidebarItem(guildID: guildID, page: .manageAwards))
+        Label("Custom awards (\(results.customAwards.awards.count))", systemImage: "wand.and.stars")
+            .tag(SidebarItem(guildID: guildID, page: .customAwards))
         group("Awards", guildID: guildID, openByDefault: true) {
-            awardRows(results.shownAwards(Award.all), boards: results.boards, guildID: guildID)
+            awardRows(results.shownAwards(results.awards), boards: results.boards, guildID: guildID)
         }
         group("🔞 After Hours", guildID: guildID, openByDefault: false) {
             Label("NSFW channels (\(results.nsfwChannelIDs.count))", systemImage: "eye.slash")
@@ -118,7 +121,7 @@ struct SidebarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                awardRows(results.shownAwards(Award.afterHours), boards: results.afterHoursBoards, guildID: guildID)
+                awardRows(results.shownAwards(results.afterHoursAwards), boards: results.afterHoursBoards, guildID: guildID)
             }
         }
         group("Poetry Corner", guildID: guildID, openByDefault: true) {
@@ -216,6 +219,7 @@ struct SidebarView: View {
         case .timing: "clock"
         case .pairs: "person.2"
         case .server: "server.rack"
+        case .houseRules: "wand.and.stars"
         case .afterHours: "moon.stars"
         }
     }

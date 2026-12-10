@@ -42,8 +42,10 @@ nonisolated enum AwardFilter {
     }
 
     /// People (or pairs, for pair awards) on the award's board with a value above zero.
+    /// Awards where zero can win count everyone on the board, since it only lists people who qualify.
     static func peopleCount(for award: Award, in boards: [Leaderboard]) -> Int {
-        boards.first { $0.id == award.boardID }?.entries.count { $0.value > 0 } ?? 0
+        guard let board = boards.first(where: { $0.id == award.boardID }) else { return 0 }
+        return award.pick == .leastAllowingZero ? board.entries.count : board.entries.count { $0.value > 0 }
     }
 
     /// `boards` should already have omitted people taken out, and include the After Hours boards.

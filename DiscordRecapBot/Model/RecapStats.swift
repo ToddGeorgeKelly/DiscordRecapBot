@@ -487,7 +487,7 @@ nonisolated enum RecapStats {
     }
 
     /// Highest value first; ties broken alphabetically so results are stable.
-    private static func sorted(_ entries: [Leaderboard.Entry]) -> [Leaderboard.Entry] {
+    static func sorted(_ entries: [Leaderboard.Entry]) -> [Leaderboard.Entry] {
         entries.sorted { $0.value != $1.value ? $0.value > $1.value : $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
 

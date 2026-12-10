@@ -60,7 +60,7 @@ struct AwardShowTests {
 
     @Test func columnsHaveTitlesInShowOrder() {
         #expect(Award.Column.allCases.map(\.title) == [
-            "Volume & Timing", "Crowd Favorites", "Style", "Accidental", "Pairs", "The Least Of Us", "🔞 After Hours",
+            "Volume & Timing", "Crowd Favorites", "Style", "Accidental", "Pairs", "The Least Of Us", "House Rules", "🔞 After Hours",
         ])
         #expect(Award.all.first { $0.id == "jinx" }?.column == .pairs)
         #expect(Award.afterHours.first?.column == .afterHours)

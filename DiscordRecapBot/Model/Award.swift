@@ -7,6 +7,9 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
         case most
         /// Goes to whoever is lowest on the board, not counting zeros.
         case least
+        /// Goes to whoever is lowest on the board, zeros included. For boards that list only people who qualify,
+        /// so "Never Swears" can go to someone who never did.
+        case leastAllowingZero
     }
 
     var id: String
@@ -20,12 +23,13 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
     var singleMessageBoardID: String? = nil
 
     /// The winning entry, or nil when nobody qualifies.
-    /// Both kinds skip zeros: "least" goes to the lowest person who did it at all.
+    /// `.most` and `.least` skip zeros: "least" goes to the lowest person who did it at all.
     func winner(in boards: [Leaderboard]) -> Leaderboard.Entry? {
         guard let board = boards.first(where: { $0.id == boardID }) else { return nil }
         switch pick {
         case .most: return board.entries.first.flatMap { $0.value > 0 ? $0 : nil }
         case .least: return board.entries.last { $0.value > 0 }
+        case .leastAllowingZero: return board.entries.last
         }
     }
 

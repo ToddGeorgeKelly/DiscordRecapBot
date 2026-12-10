@@ -127,6 +127,31 @@ struct ServerScannerTests {
         #expect(archive.messages.first { $0.channelID == "c1" }?.reactions.first?.userIDs == ["bob"])
     }
 
+    @Test func recordsWhoIsStillInTheServerAndKeepsTheLastListIfMembersCantBeFetched() async throws {
+        func scanner(membersAvailable: Bool) -> ServerScanner {
+            let transport = FakeTransport { request, _ in
+                switch request.url!.path {
+                case "/api/v10/guilds/g1/channels":
+                    return .init(body: [])
+                case "/api/v10/guilds/g1/threads/active":
+                    return .init(body: ["threads": [], "has_more": false])
+                case "/api/v10/guilds/g1/members" where membersAvailable:
+                    return .init(body: [["user": ["id": "alice", "username": "alice"]], ["user": ["id": "bob", "username": "bob"]]])
+                default:
+                    return .init(status: 403, body: ["message": "Missing Access"])
+                }
+            }
+            return ServerScanner(client: DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep))
+        }
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+
+        try await scanner(membersAvailable: true).scan(into: &archive, includeReactors: false) { _ in }
+        #expect(archive.memberIDs == ["alice", "bob"])
+
+        try await scanner(membersAvailable: false).scan(into: &archive, includeReactors: false) { _ in }
+        #expect(archive.memberIDs == ["alice", "bob"])
+    }
+
     @Test func resumingSkipsChannelsAlreadyComplete() async throws {
         let transport = FakeTransport { request, _ in
             switch request.url!.path {

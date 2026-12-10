@@ -56,6 +56,25 @@ nonisolated struct ArchiveStore: Sendable {
         try userIDs.sorted().joined(separator: "\n").write(to: omittedURL(guildID: guildID), atomically: true, encoding: .utf8)
     }
 
+    private func omitFormerMembersURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-omit-former-members.txt")
+    }
+
+    /// Whether the host chose to hide people no longer in this server. On when the file exists.
+    func omitsFormerMembers(guildID: String) -> Bool {
+        FileManager.default.fileExists(atPath: omitFormerMembersURL(guildID: guildID).path)
+    }
+
+    func saveOmitsFormerMembers(_ omits: Bool, guildID: String) throws {
+        let file = omitFormerMembersURL(guildID: guildID)
+        if omits {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try "on".write(to: file, atomically: true, encoding: .utf8)
+        } else if FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
     private func nsfwURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-nsfw.txt")
     }

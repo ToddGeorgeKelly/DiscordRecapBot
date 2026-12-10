@@ -29,7 +29,10 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320)
         } detail: {
             if selection?.page == .omitted, let results, let guildID = selection?.guildID {
-                OmitPeopleView(users: Array(results.archive.users.values), omitted: results.omitted) {
+                OmitPeopleView(users: Array(results.archive.users.values), omitted: results.omitted,
+                               formerMemberCount: results.archive.memberIDs == nil ? nil : results.archive.formerMemberIDs.count,
+                               omitsFormerMembers: results.omitsFormerMembers,
+                               onToggleFormerMembers: { model.setOmitsFormerMembers($0, guildID: guildID) }) {
                     model.setOmitted($0, guildID: guildID)
                 }
             } else if selection?.page == .nsfwChannels, let results, let guildID = selection?.guildID {

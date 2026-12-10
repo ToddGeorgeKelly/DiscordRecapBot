@@ -57,4 +57,51 @@ struct OmitTests {
         #expect(OmitList.suggestions(for: "@", users: users, omitted: []).map(\.displayName) == ["Alfred", "Alice", "Bob", "Sally"])
         #expect(OmitList.suggestions(for: "al", users: users, omitted: []).isEmpty)
     }
+
+    @Test func formerMembersAreEveryoneSeenWhoIsNoLongerInTheServer() {
+        var server = stats.archive([], users: ["alice", "bob", "carl"])
+        #expect(server.formerMemberIDs.isEmpty) // membership never recorded
+
+        server.memberIDs = ["alice", "dana"]
+
+        #expect(server.formerMemberIDs == ["bob", "carl"])
+    }
+
+    @Test func archivesSavedBeforeMembershipWasRecordedStillLoad() throws {
+        let json = #"{"guildID":"g","guildName":"G","rangeStart":0,"rangeEnd":0,"users":{},"channels":[],"messages":[],"includesReactors":true,"lastUpdated":0}"#
+
+        let archive = try JSONDecoder().decode(ServerArchive.self, from: Data(json.utf8))
+
+        #expect(archive.memberIDs == nil)
+    }
+
+    @Test func omittingFormerMembersHidesThemAlongsideTheHostsPicks() {
+        var server = stats.archive([
+            stats.message("1", by: "alice", "hi"),
+            stats.message("2", by: "bob", "hey"),
+            stats.message("3", by: "carl", "yo"),
+        ])
+        server.memberIDs = ["alice", "carl"]
+        var results = ServerResults(archive: server, omitted: ["carl"], nsfwOverride: nil)
+        #expect(stats.board("messages", results.boards).entries.map(\.id).sorted() == ["alice", "bob"])
+
+        results.setOmitsFormerMembers(true)
+        #expect(stats.board("messages", results.boards).entries.map(\.id) == ["alice"])
+        #expect(results.omitted == ["carl"]) // the host's own list is unchanged
+
+        results.setOmitsFormerMembers(false)
+        #expect(stats.board("messages", results.boards).entries.map(\.id).sorted() == ["alice", "bob"])
+    }
+
+    @Test func savesEachServersFormerMembersChoice() throws {
+        let store = ArchiveStore(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        #expect(store.omitsFormerMembers(guildID: "g1") == false)
+
+        try store.saveOmitsFormerMembers(true, guildID: "g1")
+        #expect(store.omitsFormerMembers(guildID: "g1"))
+        #expect(store.omitsFormerMembers(guildID: "g2") == false)
+
+        try store.saveOmitsFormerMembers(false, guildID: "g1")
+        #expect(store.omitsFormerMembers(guildID: "g1") == false)
+    }
 }

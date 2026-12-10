@@ -29,6 +29,7 @@ nonisolated struct ServerScanner: Sendable {
                 archive.users[member.user.id] = ArchivedUser(
                     id: member.user.id, displayName: member.nick ?? member.user.displayName, isBot: member.user.bot ?? false)
             }
+            archive.memberIDs = Set(members.map(\.user.id))
         }
 
         let channels = try await allReadableChannels(archive: archive)

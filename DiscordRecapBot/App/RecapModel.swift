@@ -7,7 +7,10 @@ struct ServerResults {
     private let allBoards: [Leaderboard]
     private let allHaikus: [Haiku.Found]
     private var allAfterHoursBoards: [Leaderboard] = []
+    /// The host's own picks.
     private(set) var omitted: Set<String> = []
+    /// Also hide everyone no longer in the server.
+    private(set) var omitsFormerMembers = false
     private(set) var boards: [Leaderboard] = []
     private(set) var haikus: [Haiku.Found] = []
     /// Boards behind the 🔞 After Hours awards. Not part of `boards`, so they stay out of Raw Stats.
@@ -16,20 +19,27 @@ struct ServerResults {
     private(set) var nsfwOverride: Set<String>?
     var nsfwChannelIDs: Set<String> { archive.nsfwChannelIDs(override: nsfwOverride) }
 
-    init(archive: ServerArchive, omitted: Set<String>, nsfwOverride: Set<String>?) {
+    init(archive: ServerArchive, omitted: Set<String>, omitsFormerMembers: Bool = false, nsfwOverride: Set<String>?) {
         self.archive = archive
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
         self.omitted = omitted
+        self.omitsFormerMembers = omitsFormerMembers
         setNSFWChannels(nsfwOverride)
     }
 
     /// Hides these people everywhere; their messages still count toward everyone else's numbers.
     mutating func setOmitted(_ userIDs: Set<String>) {
         omitted = userIDs
-        boards = allBoards.map { $0.omitting(userIDs) }
-        haikus = allHaikus.filter { !userIDs.contains($0.authorID) }
-        afterHoursBoards = allAfterHoursBoards.map { $0.omitting(userIDs) }
+        let hidden = omitsFormerMembers ? userIDs.union(archive.formerMemberIDs) : userIDs
+        boards = allBoards.map { $0.omitting(hidden) }
+        haikus = allHaikus.filter { !hidden.contains($0.authorID) }
+        afterHoursBoards = allAfterHoursBoards.map { $0.omitting(hidden) }
+    }
+
+    mutating func setOmitsFormerMembers(_ omits: Bool) {
+        omitsFormerMembers = omits
+        setOmitted(omitted)
     }
 
     /// Recomputes the After Hours boards from these channels (nil goes back to Discord's flags).
@@ -161,6 +171,16 @@ final class RecapModel {
         }
     }
 
+    /// Saves whether people no longer in this server are hidden and reapplies it right away.
+    func setOmitsFormerMembers(_ omits: Bool, guildID: String) {
+        results[guildID]?.setOmitsFormerMembers(omits)
+        do {
+            try store.saveOmitsFormerMembers(omits, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the omit setting: \(error.localizedDescription)"
+        }
+    }
+
     /// Saves which channels count for the After Hours awards (nil goes back to Discord's flags) and reapplies it.
     func setNSFWChannels(_ channelIDs: Set<String>?, guildID: String) {
         results[guildID]?.setNSFWChannels(channelIDs)
@@ -192,6 +212,7 @@ final class RecapModel {
         scanTask = nil
         progress = nil
         results[archive.guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: archive.guildID),
+                                                     omitsFormerMembers: store.omitsFormerMembers(guildID: archive.guildID),
                                                      nsfwOverride: store.nsfwOverride(guildID: archive.guildID))
         savedServers = store.savedServers()
         expandedGuildIDs.insert(archive.guildID)
@@ -205,6 +226,7 @@ final class RecapModel {
         do {
             if let archive = try store.load(guildID: guildID) {
                 results[guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: guildID),
+                                                omitsFormerMembers: store.omitsFormerMembers(guildID: guildID),
                                                 nsfwOverride: store.nsfwOverride(guildID: guildID))
             }
         } catch {

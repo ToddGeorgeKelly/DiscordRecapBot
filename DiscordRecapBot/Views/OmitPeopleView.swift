@@ -4,6 +4,10 @@ import SwiftUI
 struct OmitPeopleView: View {
     let users: [ArchivedUser]
     let omitted: Set<String>
+    /// How many people seen in the archive have left the server; nil until a scan records membership.
+    let formerMemberCount: Int?
+    let omitsFormerMembers: Bool
+    let onToggleFormerMembers: (Bool) -> Void
     let onChange: (Set<String>) -> Void
     @State private var text = ""
 
@@ -22,6 +26,21 @@ struct OmitPeopleView: View {
                 .font(.largeTitle.bold())
             Text("They won't appear in any award, stat, haiku, or the show. Their messages still count toward everyone else's numbers.")
                 .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Omit people no longer in the server", isOn: Binding(
+                    get: { omitsFormerMembers }, set: onToggleFormerMembers))
+                    .disabled(formerMemberCount == nil)
+                Group {
+                    if let formerMemberCount {
+                        Text("Covers anyone who left, was kicked, or was banned: \(formerMemberCount) \(formerMemberCount == 1 ? "person" : "people") right now.")
+                    } else {
+                        Text("Rescan New Channels to find out who's still in the server.")
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
 
             TextField("Type @ to find someone", text: $text)
                 .textFieldStyle(.roundedBorder)
@@ -84,6 +103,6 @@ struct OmitPeopleView: View {
         ArchivedUser(id: "1", displayName: "Alice", isBot: false),
         ArchivedUser(id: "2", displayName: "Bob", isBot: false),
         ArchivedUser(id: "3", displayName: "Alfred", isBot: false),
-    ], omitted: omitted) { omitted = $0 }
+    ], omitted: omitted, formerMemberCount: 3, omitsFormerMembers: true, onToggleFormerMembers: { _ in }) { omitted = $0 }
     .frame(width: 700, height: 500)
 }

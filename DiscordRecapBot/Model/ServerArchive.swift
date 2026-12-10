@@ -13,6 +13,14 @@ nonisolated struct ServerArchive: Codable, Sendable {
     /// Whether "who reacted" was collected for each reaction (costs extra API calls).
     var includesReactors = true
     var lastUpdated = Date()
+    /// Who was in the server at the last scan that could list members; nil if no scan could (or the archive predates this).
+    var memberIDs: Set<String>?
+
+    /// People seen in the archive who have since left, been kicked, or been banned. Empty when membership is unknown.
+    var formerMemberIDs: Set<String> {
+        guard let memberIDs else { return [] }
+        return Set(users.keys).subtracting(memberIDs)
+    }
 
     /// Channels the After Hours awards read from: the host's picks for this server if any,
     /// otherwise the ones Discord marks as age-restricted.

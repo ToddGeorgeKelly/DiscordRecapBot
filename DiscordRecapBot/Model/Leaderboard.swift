@@ -24,4 +24,17 @@ nonisolated struct Leaderboard: Identifiable, Hashable, Sendable {
     var blurb: String
     var category: Category
     var entries: [Entry]
+
+    enum Order: String, CaseIterable, Sendable {
+        case most = "Most", least = "Least"
+    }
+
+    /// Entries in display order with their rank on the full board.
+    /// Hiding zeros drops those rows but leaves everyone else's rank as it was.
+    func ranked(order: Order, hidingZeros: Bool) -> [(rank: Int, entry: Entry)] {
+        let numbered = entries.enumerated()
+            .map { (rank: $0.offset + 1, entry: $0.element) }
+            .filter { !hidingZeros || $0.entry.value != 0 }
+        return order == .most ? numbered : numbered.reversed()
+    }
 }

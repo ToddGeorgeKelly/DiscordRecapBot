@@ -6,19 +6,19 @@ struct LeaderboardView: View {
     let board: Leaderboard
     /// When shown for an award: adds the award header and starts on the award's end of the ranking.
     var award: Award? = nil
+    /// Individual messages shown under the ranking, e.g. the longest ones for an average-length award.
+    var singleMessages: Leaderboard? = nil
 
-    enum Order: String, CaseIterable {
-        case most = "Most", least = "Least"
-    }
+    typealias Order = Leaderboard.Order
 
     /// nil until the user picks; until then, follow the award.
     @State private var chosenOrder: Order?
     private var order: Order { chosenOrder ?? (award?.pick == .least ? .least : .most) }
     @State private var limit = 15
+    @State private var hidingZeros = false
 
     private var ranked: [(rank: Int, entry: Leaderboard.Entry)] {
-        let numbered = board.entries.enumerated().map { (rank: $0.offset + 1, entry: $0.element) }
-        return order == .most ? numbered : numbered.reversed()
+        board.ranked(order: order, hidingZeros: hidingZeros)
     }
 
     private var charted: [(rank: Int, entry: Leaderboard.Entry)] {
@@ -50,13 +50,17 @@ struct LeaderboardView: View {
                         Text("50").tag(50)
                     }
                     .fixedSize()
+                    Toggle("Hide zeros", isOn: $hidingZeros)
                 }
 
-                if board.entries.isEmpty {
+                if ranked.isEmpty {
                     ContentUnavailableView("Nothing here yet", systemImage: "chart.bar")
                 } else {
                     chart
                     rankedList
+                }
+                if let singleMessages, !singleMessages.entries.isEmpty {
+                    singleMessageList(singleMessages)
                 }
             }
             .padding(24)
@@ -120,23 +124,40 @@ struct LeaderboardView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Full ranking").font(.headline).padding(.bottom, 8)
             ForEach(ranked, id: \.entry.id) { item in
-                HStack(alignment: .firstTextBaseline) {
-                    Text("\(item.rank).")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.entry.label)
-                        if let detail = item.entry.detail, !detail.isEmpty {
-                            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }
-                    Spacer()
-                    Text(format(item.entry.value)).monospacedDigit()
-                }
-                .padding(.vertical, 6)
-                Divider()
+                row(rank: item.rank, item.entry)
             }
+        }
+    }
+
+    /// The top messages of `messages`, highest first, up to the "Top" limit.
+    private func singleMessageList(_ messages: Leaderboard) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Top single messages").font(.headline)
+            Text(messages.blurb).font(.callout).foregroundStyle(.secondary).padding(.bottom, 8)
+            ForEach(Array(messages.entries.prefix(limit).enumerated()), id: \.element.id) { index, entry in
+                row(rank: index + 1, entry)
+            }
+        }
+    }
+
+    private func row(rank: Int, _ entry: Leaderboard.Entry) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(rank).")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.label)
+                    if let detail = entry.detail, !detail.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer()
+                Text(format(entry.value)).monospacedDigit()
+            }
+            .padding(.vertical, 6)
+            Divider()
         }
     }
 
@@ -173,4 +194,28 @@ struct LeaderboardView: View {
             ]),
         award: Award.all.first { $0.id == "ghost" })
     .frame(width: 700, height: 700)
+}
+
+#Preview("Award with single messages") {
+    LeaderboardView(
+        board: Leaderboard(
+            id: "averageLength", title: "Average message length",
+            blurb: "Characters per message. (min. 50 messages)", category: .style,
+            entries: [
+                .init(id: "1", label: "Alice", value: 142.6),
+                .init(id: "2", label: "Bob", value: 88.1),
+                .init(id: "3", label: "Carl", value: 41.9),
+            ]),
+        award: Award.all.first { $0.id == "novelist" },
+        singleMessages: Leaderboard(
+            id: "longestMessages", title: "Longest messages",
+            blurb: "The single longest messages, in characters.", category: .style,
+            entries: [
+                .init(id: "m1", label: "Alice", value: 1874,
+                      detail: "Okay so hear me out. The reason the second movie is better than the first is that it actually commits to the bit"),
+                .init(id: "m2", label: "Carl", value: 1210,
+                      detail: "Long post incoming, sorry in advance. Here is everything I learned about sourdough this year, in order"),
+                .init(id: "m3", label: "Alice", value: 996, detail: "Patch notes for the server rules, version 4"),
+            ]))
+    .frame(width: 700, height: 900)
 }

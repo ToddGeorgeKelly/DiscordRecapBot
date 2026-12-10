@@ -10,7 +10,7 @@ nonisolated enum RecapStats {
         var allCaps = 0, questions = 0, laughs = 0, oneWord = 0, exclamations = 0, stickers = 0, pins = 0
         var reactionsGiven = 0, reactionsReceived = 0, selfReacts = 0
         var characters = 0, workHours = 0, images = 0, gifs = 0, emojis = 0
-        var monologues = 0, chatKills = 0, chatRevivals = 0
+        var monologues = 0, chatKills = 0, chatRevivals = 0, haikus = 0
         var channels = Set<String>()
         /// Messages per day, keyed by day number, with the first timestamp seen that day.
         var days: [Int: (count: Int, date: Date)] = [:]
@@ -108,6 +108,7 @@ nonisolated enum RecapStats {
             if content.contains("?") { tally.questions += 1 }
             if content.contains("!") { tally.exclamations += 1 }
             if wordCount == 1 { tally.oneWord += 1 }
+            if Haiku.lines(in: content) != nil { tally.haikus += 1 }
             if content.contains(laughPattern) { tally.laughs += 1 }
             let letters = content.filter(\.isLetter)
             if letters.count >= 5 && letters == letters.uppercased() && letters != letters.lowercased() { tally.allCaps += 1 }
@@ -187,6 +188,7 @@ nonisolated enum RecapStats {
             ("chatRevivals", "Chat reviver", "Times they posted first after a channel was quiet for 4+ hours.", .activity, \.chatRevivals),
             ("streak", "Longest daily streak", "Most days in a row with at least one message.", .activity, \.longestStreak),
             ("channelsPosted", "Channels posted in", "Different channels and threads they posted in.", .activity, \.channelCount),
+            ("haikus", "Accidental haikus", "Messages that happen to be 5-7-5 haikus.", .style, \.haikus),
         ]
         var boards = specs.map { spec in
             userBoard(spec.id, spec.title, spec.blurb, spec.category) { Double($0[keyPath: spec.value]) }
@@ -237,9 +239,33 @@ nonisolated enum RecapStats {
                 Leaderboard.Entry(id: item.message.id, label: name(item.message.authorID), value: Double(item.count),
                                   detail: String(item.message.content.prefix(120)))
             }
+        let longest: [Leaderboard.Entry] = archive.messages
+            .filter { isHuman($0.authorID) }
+            .map { message in
+                Leaderboard.Entry(id: message.id, label: name(message.authorID), value: Double(message.content.count),
+                                  detail: String(message.content.prefix(120)))
+            }
+        boards.append(Leaderboard(id: "longestMessages", title: "Longest messages",
+                                  blurb: "The single longest messages, in characters.", category: .style,
+                                  entries: Array(sorted(longest).prefix(25))))
         boards.append(Leaderboard(id: "mostReactedMessages", title: "Most-reacted messages",
                                   blurb: "The messages that got the biggest response.", category: .server, entries: mostReacted))
         return boards
+    }
+
+    /// Every message by a person that happens to be a haiku, oldest first.
+    static func haikus(for archive: ServerArchive) -> [Haiku.Found] {
+        let channelNames = Dictionary(archive.channels.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return archive.messages
+            .filter { archive.users[$0.authorID]?.isBot != true }
+            .sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
+            .compactMap { message in
+                Haiku.lines(in: message.content).map { lines in
+                    Haiku.Found(messageID: message.id, lines: lines,
+                                author: archive.users[message.authorID]?.displayName ?? "Unknown (\(message.authorID.suffix(4)))",
+                                channel: "#" + (channelNames[message.channelID] ?? message.channelID), date: message.timestamp)
+                }
+            }
     }
 
     /// The day with the most messages; ties go to the earlier day.

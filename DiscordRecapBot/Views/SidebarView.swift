@@ -1,9 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What's selected in the sidebar: an award or one of the raw stat leaderboards.
+/// What's selected in the sidebar: an award, the haiku page, or one of the raw stat leaderboards.
 enum SidebarItem: Hashable {
     case award(Award.ID)
+    case haikus
     case board(Leaderboard.ID)
 }
 
@@ -56,6 +57,9 @@ struct SidebarView: View {
                         }
                         .tag(SidebarItem.award(award.id))
                     }
+                }
+                Section("Poetry Corner") {
+                    Label("Accidental Haikus (\(model.haikus.count))", systemImage: "leaf").tag(SidebarItem.haikus)
                 }
             }
 

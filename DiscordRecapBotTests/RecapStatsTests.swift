@@ -334,4 +334,59 @@ struct RecapStatsTests {
         #expect(duos.entries.map(\.label) == ["Alice & Bob", "Alice & Carl"])
         #expect(duos.entries.map(\.value) == [2, 1])
     }
+
+    @Test func findsHaikusAndCountsThemPerPersonLeavingOutBots() {
+        let pond = "An old silent pond, a frog jumps into the pond. Splash! Silence again"
+        let middle = "I am first with five then seven in the middle five again to end"
+        var server = archive([
+            message("1", by: "alice", pond, at: wednesday(hour: 9)),
+            message("2", by: "alice", middle, at: wednesday(hour: 10)),
+            message("3", by: "bob", middle, at: wednesday(hour: 11)),
+            message("4", by: "carl", "not a haiku at all"),
+            message("5", by: "robot", pond),
+        ])
+        server.users["robot"] = ArchivedUser(id: "robot", displayName: "Robot", isBot: true)
+
+        let haikus = RecapStats.haikus(for: server)
+        #expect(haikus.map(\.messageID) == ["1", "2", "3"])
+        #expect(haikus.first?.lines == ["An old silent pond,", "a frog jumps into the pond.", "Splash! Silence again"])
+        #expect(haikus.first?.author == "Alice")
+        #expect(haikus.first?.channel == "#general")
+        #expect(haikus.first?.date == wednesday(hour: 9))
+
+        let counts = board("haikus", RecapStats.leaderboards(for: server, timeZone: utc))
+        #expect(counts.entries.map(\.label) == ["Alice", "Bob", "Carl"])
+        #expect(counts.entries.map(\.value) == [2, 1, 0])
+
+        let poet = Award.all.first { $0.id == "accidental_poet" }
+        #expect(poet?.winner(in: [counts])?.label == "Alice")
+    }
+
+    @Test func longestMessagesRanksSingleMessagesByLengthLeavingOutBots() {
+        var server = archive([
+            message("1", by: "alice", "short"),
+            message("2", by: "bob", String(repeating: "b", count: 200)),
+            message("3", by: "alice", "a medium one"),
+            message("4", by: "robot", String(repeating: "r", count: 500)),
+        ])
+        server.users["robot"] = ArchivedUser(id: "robot", displayName: "Robot", isBot: true)
+
+        let longest = board("longestMessages", RecapStats.leaderboards(for: server, timeZone: utc))
+        #expect(longest.category == .style)
+        #expect(longest.entries.map(\.id) == ["2", "3", "1"])
+        #expect(longest.entries.map(\.label) == ["Bob", "Alice", "Alice"])
+        #expect(longest.entries.map(\.value) == [200, 12, 5])
+        #expect(longest.entries.first?.detail == String(repeating: "b", count: 120))
+        #expect(longest.entries.last?.detail == "short")
+    }
+
+    @Test func longestMessagesKeepsTheTop25() {
+        let messages = (1...30).map { length in
+            message("m\(length)", by: "alice", String(repeating: "x", count: length))
+        }
+        let longest = board("longestMessages", RecapStats.leaderboards(for: archive(messages), timeZone: utc))
+        #expect(longest.entries.count == 25)
+        #expect(longest.entries.first?.value == 30)
+        #expect(longest.entries.last?.value == 6)
+    }
 }

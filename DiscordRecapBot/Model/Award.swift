@@ -5,7 +5,7 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
     enum Pick: Sendable {
         /// Goes to whoever is highest on the board.
         case most
-        /// Goes to whoever is lowest on the board.
+        /// Goes to whoever is lowest on the board, not counting zeros.
         case least
     }
 
@@ -16,27 +16,31 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
     var goesTo: String
     var boardID: String
     var pick: Pick = .most
+    /// A board of individual messages to show under the ranking, for awards that rank by an average.
+    var singleMessageBoardID: String? = nil
 
     /// The winning entry, or nil when nobody qualifies.
-    /// A "most" award needs a value above zero; a "least" award can be won with zero.
+    /// Both kinds skip zeros: "least" goes to the lowest person who did it at all.
     func winner(in boards: [Leaderboard]) -> Leaderboard.Entry? {
         guard let board = boards.first(where: { $0.id == boardID }) else { return nil }
         switch pick {
         case .most: return board.entries.first.flatMap { $0.value > 0 ? $0 : nil }
-        case .least: return board.entries.last
+        case .least: return board.entries.last { $0.value > 0 }
         }
     }
 
     static let all: [Award] = [
         Award(id: "yapper", emoji: "🗣️", name: "Certified Yapper", goesTo: "Most messages sent", boardID: "messages"),
-        Award(id: "novelist", emoji: "📜", name: "The Novelist", goesTo: "Longest average message", boardID: "averageLength"),
-        Award(id: "haiku", emoji: "🌿", name: "Haiku Master", goesTo: "Shortest average message", boardID: "averageLength", pick: .least),
+        Award(id: "novelist", emoji: "📜", name: "The Novelist", goesTo: "Longest average message", boardID: "averageLength",
+              singleMessageBoardID: "longestMessages"),
+        Award(id: "few_words", emoji: "🤐", name: "Few Words Needed", goesTo: "Shortest average message", boardID: "averageLength", pick: .least),
         Award(id: "night_owl", emoji: "🦉", name: "Night Owl", goesTo: "Most messages between midnight and 5 AM", boardID: "nightOwl"),
         Award(id: "early_bird", emoji: "🐦", name: "Early Bird", goesTo: "Most messages between 5 and 8 AM", boardID: "earlyBird"),
         Award(id: "hard_at_work", emoji: "💼", name: "Definitely Working Hard", goesTo: "Most messages Monday to Friday, 9 to 5", boardID: "workHours"),
         Award(id: "weekend", emoji: "🎉", name: "Weekend Warrior", goesTo: "Most Saturday and Sunday messages", boardID: "weekend"),
         Award(id: "crowd_pleaser", emoji: "⭐", name: "Crowd Pleaser", goesTo: "Most reactions received", boardID: "reactionsReceived"),
-        Award(id: "hit_rate", emoji: "🎯", name: "All Killer No Filler", goesTo: "Most reactions per message", boardID: "reactionsPerMessage"),
+        Award(id: "hit_rate", emoji: "🎯", name: "All Killer No Filler", goesTo: "Most reactions per message", boardID: "reactionsPerMessage",
+              singleMessageBoardID: "mostReactedMessages"),
         Award(id: "tough_crowd", emoji: "🦗", name: "crickets", goesTo: "Fewest reactions per message", boardID: "reactionsPerMessage", pick: .least),
         Award(id: "meme_lord", emoji: "🖼️", name: "Meme Lord", goesTo: "Most images posted", boardID: "images"),
         Award(id: "gif", emoji: "📼", name: "Reaction GIF Dispenser", goesTo: "Most GIFs posted", boardID: "gifs"),
@@ -57,6 +61,7 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
         Award(id: "tourist", emoji: "🧭", name: "Server Tourist", goesTo: "Posted in the most channels", boardID: "channelsPosted"),
         Award(id: "main_character", emoji: "🎬", name: "Main Character Day", goesTo: "Most messages in a single day", boardID: "bestDay"),
         Award(id: "ghost", emoji: "👻", name: "The Ghost", goesTo: "Fewest messages (10+ to qualify)", boardID: "messagesTenPlus", pick: .least),
+        Award(id: "accidental_poet", emoji: "🌸", name: "Accidental Poet", goesTo: "Most messages that are secretly haikus", boardID: "haikus"),
         Award(id: "duo", emoji: "💞", name: "Server Couple of the Year", goesTo: "The pair who reply to and ping each other most", boardID: "duos"),
     ]
 }

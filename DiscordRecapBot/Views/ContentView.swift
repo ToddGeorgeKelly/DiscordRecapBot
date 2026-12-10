@@ -13,7 +13,7 @@ struct ContentView: View {
         switch selection {
         case .award: model.boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): model.boards.first { $0.id == id }
-        case nil: nil
+        case .haikus, nil: nil
         }
     }
 
@@ -22,9 +22,12 @@ struct ContentView: View {
             SidebarView(model: model, selection: $selection)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320)
         } detail: {
-            if let board = selectedBoard {
+            if selection == .haikus {
+                HaikuListView(haikus: model.haikus)
+            } else if let board = selectedBoard {
                 // New identity per selection so the Most/Least toggle resets to the award's direction.
-                LeaderboardView(board: board, award: selectedAward)
+                LeaderboardView(board: board, award: selectedAward,
+                                singleMessages: model.boards.first { $0.id == selectedAward?.singleMessageBoardID })
                     .id(selection)
             } else if model.archive == nil {
                 SetupGuideView()

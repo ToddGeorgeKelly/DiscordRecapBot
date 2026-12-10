@@ -26,14 +26,17 @@ nonisolated final class DiscordClient: Sendable {
     private let token: String
     private let transport: HTTPTransport
     private let sleep: @Sendable (Double) async throws -> Void
+    private let stats: RequestStats?
     private let baseURL = URL(string: "https://discord.com")!
 
     init(token: String,
          transport: HTTPTransport = URLSessionTransport(),
-         sleep: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+         sleep: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+         stats: RequestStats? = nil) {
         self.token = token
         self.transport = transport
         self.sleep = sleep
+        self.stats = stats
     }
 
     // MARK: Endpoints
@@ -132,10 +135,18 @@ nonisolated final class DiscordClient: Sendable {
             let data: Data
             let http: HTTPURLResponse
             do {
+                let sent = ContinuousClock.now
                 let (body, response) = try await transport.data(for: request)
                 guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                 data = body
                 http = response
+                let elapsed = sent.duration(to: .now) / .seconds(1)
+                stats?.record(path: path) { route in
+                    route.requests += 1
+                    route.replySeconds += elapsed
+                    route.limit = response.value(forHTTPHeaderField: "X-RateLimit-Limit") ?? route.limit
+                    route.bucket = response.value(forHTTPHeaderField: "X-RateLimit-Bucket") ?? route.bucket
+                }
             } catch let error as URLError where transientFailures < 3 {
                 transientFailures += 1
                 _ = error
@@ -148,11 +159,13 @@ nonisolated final class DiscordClient: Sendable {
             case 200..<300:
                 if http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0",
                    let resetAfter = http.value(forHTTPHeaderField: "X-RateLimit-Reset-After").flatMap(Double.init) {
+                    stats?.record(path: path) { $0.bucketWaits += 1; $0.bucketWaitSeconds += resetAfter }
                     try await sleep(resetAfter)
                 }
                 return try JSONDecoder.discord.decode(T.self, from: data)
             case 429:
                 let wait = errorBody?.retryAfter ?? http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 1
+                stats?.record(path: path) { $0.tooManyRequests += 1; $0.tooManyRequestsSeconds += wait }
                 try await sleep(wait)
             case 500..<600 where transientFailures < 3:
                 transientFailures += 1

@@ -3,7 +3,8 @@ import Observation
 
 /// Posts stage slides to the show channel, one at a time in the order they went up. In Ask each time mode each slide
 /// waits for the host's say-so first. Each slide is drawn only once the live stage has settled, so drawing it never
-/// stutters an animation. A failed post is reported and skipped; the next one still goes.
+/// stutters an animation. A failed post is reported and skipped; the next one still goes. A post that may or may not
+/// have gone through (a Discord server error or a dropped connection) is never re-sent by itself; the host can Retry it.
 @Observable
 final class SlidePoster {
     /// Draws a post's slide as PNG bytes; nil when it can't be drawn.
@@ -15,11 +16,16 @@ final class SlidePoster {
     struct Status: Equatable {
         var text: String
         var isProblem: Bool
+        var canRetry = false
     }
 
     private(set) var queue = SlideQueue()
     /// What happened to the latest post. Nil until one is tried.
-    private(set) var status: Status?
+    private var latest: Status?
+    /// The latest post that failed in a way worth retrying, with its drawn slide and why it failed.
+    private var retryable: (post: SlidePost, png: Data, text: String)?
+    /// Posts the host asked to retry, sent before the rest of the queue.
+    private var retries: [(post: SlidePost, png: Data)] = []
 
     /// When each queued post's slide went up on stage, by post ID.
     private var shownAt: [Int: ContinuousClock.Instant] = [:]
@@ -36,6 +42,15 @@ final class SlidePoster {
 
     /// The post the host is being asked about.
     var prompt: SlidePost? { queue.prompt }
+
+    /// The host page's line: the latest post, plus a failed one waiting for Retry.
+    var status: Status? {
+        guard let retryable else { return latest }
+        guard let latest, !latest.isProblem || latest.text != retryable.text else {
+            return Status(text: retryable.text, isProblem: true, canRetry: true)
+        }
+        return Status(text: "\(latest.text). \(retryable.text)", isProblem: true, canRetry: true)
+    }
 
     /// A slide just went up on stage in `channelID`.
     func add(_ slide: Slide, session: ShowSession, channelID: String, channelName: String, policy: PostingPolicy) {
@@ -57,12 +72,22 @@ final class SlidePoster {
         startIfNeeded()
     }
 
+    /// Sends the post that failed with a server error once more, using the slide already drawn.
+    func retry() {
+        guard let retryable else { return }
+        retries.append((retryable.post, retryable.png))
+        self.retryable = nil
+        startIfNeeded()
+    }
+
     /// Stops posting and forgets everything queued, e.g. when the show restarts.
     func stop() {
         task?.cancel()
         task = nil
         queue = SlideQueue()
         shownAt = [:]
+        retries = []
+        retryable = nil
     }
 
     /// Waits until every post cleared so far has been tried.
@@ -71,13 +96,19 @@ final class SlidePoster {
     }
 
     private func startIfNeeded() {
-        guard task == nil, !queue.ready.isEmpty else { return }
+        guard task == nil, !queue.ready.isEmpty || !retries.isEmpty else { return }
         task = Task { await run() }
     }
 
     private func run() async {
         defer { task = nil }
-        while !Task.isCancelled, let post = queue.takeReady() {
+        while !Task.isCancelled {
+            if !retries.isEmpty {
+                let (post, png) = retries.removeFirst()
+                await upload(post, png: png)
+                continue
+            }
+            guard let post = queue.takeReady() else { return }
             let shown = shownAt.removeValue(forKey: post.id) ?? .now
             let wait = post.slide.settle - shown.duration(to: .now)
             if wait > .zero {
@@ -88,16 +119,31 @@ final class SlidePoster {
     }
 
     private func send(_ post: SlidePost) async {
-        status = Status(text: "Posting \(post.title)…", isProblem: false)
+        latest = Status(text: "Posting \(post.title)…", isProblem: false)
         guard let png = await render(post) else {
-            status = Status(text: "Couldn't draw \(post.title)", isProblem: true)
+            latest = Status(text: "Couldn't draw \(post.title)", isProblem: true)
             return
         }
+        await upload(post, png: png)
+    }
+
+    private func upload(_ post: SlidePost, png: Data) async {
+        latest = Status(text: "Posting \(post.title)…", isProblem: false)
         do {
             try await upload(post.channelID, png, post.filename, post.content)
-            status = Status(text: "Posted \(post.title) to #\(post.channelName)", isProblem: false)
+            latest = Status(text: "Posted \(post.title) to #\(post.channelName)", isProblem: false)
         } catch {
-            status = Status(text: "Couldn't post \(post.title) — \(Self.problem(error, channelName: post.channelName))", isProblem: true)
+            let text = "Couldn't post \(post.title) — \(Self.problem(error, channelName: post.channelName))"
+            latest = Status(text: text, isProblem: true)
+            if Self.mayHavePosted(error) { retryable = (post, png, text) }
+        }
+    }
+
+    /// Whether a failed post might have gone through anyway, so it's left for the host to retry.
+    private static func mayHavePosted(_ error: Error) -> Bool {
+        switch error {
+        case DiscordError.http(500..<600, _), is URLError: true
+        default: false
         }
     }
 
@@ -110,6 +156,7 @@ final class SlidePoster {
             "the image is too big for Discord"
         case DiscordError.http(404, _): "can't find #\(channelName) — pick the show channel again"
         case DiscordError.http(401, _): "Discord rejected the bot token — check it on the scan page"
+        case DiscordError.http(500..<600, _): "Discord had a hiccup"
         case is URLError: "can't reach Discord"
         default: error.localizedDescription
         }

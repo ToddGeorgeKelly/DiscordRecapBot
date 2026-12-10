@@ -101,7 +101,8 @@ struct SlidePosterTests {
         #expect(problem(DiscordError.http(status: 404, message: "Unknown Channel")) == "can't find #general — pick the show channel again")
         #expect(problem(DiscordError.http(status: 401, message: "401: Unauthorized")) == "Discord rejected the bot token — check it on the scan page")
         #expect(problem(URLError(.notConnectedToInternet)) == "can't reach Discord")
-        #expect(problem(DiscordError.http(status: 500, message: "Oops")) == "Discord returned 500: Oops")
+        #expect(problem(DiscordError.http(status: 502, message: "Bad Gateway")) == "Discord had a hiccup")
+        #expect(problem(DiscordError.http(status: 400, message: "Oops")) == "Discord returned 400: Oops")
     }
 
     @Test func aSlideThatCantBeDrawnIsSkipped() async {
@@ -110,5 +111,39 @@ struct SlidePosterTests {
         await poster.drain()
         #expect(!log.events.contains { $0.hasPrefix("upload") })
         #expect(poster.status == .init(text: "Couldn't draw the final scoreboard slide", isProblem: true))
+    }
+
+    @Test func aServerErrorOffersRetryWhichPostsThatSlideOnceMore() async {
+        let poster = poster()
+        log.failUploads = [DiscordError.http(status: 502, message: "Bad Gateway")]
+        add(.awardOpened("yapper"), to: poster, policy: .always)
+        await poster.drain()
+        #expect(poster.status == .init(text: "Couldn't post the “Certified Yapper” announcement slide — Discord had a hiccup",
+                                       isProblem: true, canRetry: true))
+
+        // The queue keeps moving.
+        add(.awardRevealed("yapper"), to: poster, policy: .always)
+        await poster.drain()
+        #expect(log.events.last == "upload yapper-winner.png to c1 (17 bytes)")
+
+        poster.retry()
+        await poster.drain()
+        let uploads = log.events.filter { $0.hasPrefix("upload") }
+        #expect(uploads == ["upload yapper-announcement.png to c1 (23 bytes)", "upload yapper-winner.png to c1 (17 bytes)",
+                            "upload yapper-announcement.png to c1 (23 bytes)"])
+        #expect(poster.status == .init(text: "Posted the “Certified Yapper” announcement slide to #general", isProblem: false))
+
+        // Nothing left to retry.
+        poster.retry()
+        await poster.drain()
+        #expect(log.events.filter { $0.hasPrefix("upload") }.count == 3)
+    }
+
+    @Test func otherFailuresDontOfferRetry() async {
+        let poster = poster()
+        log.failUploads = [DiscordError.http(status: 403, message: "Missing Permissions")]
+        add(.awardOpened("yapper"), to: poster, policy: .always)
+        await poster.drain()
+        #expect(poster.status?.canRetry == false)
     }
 }

@@ -206,4 +206,32 @@ struct DiscordClientTests {
             _ = try await client.postImage(channelID: "c1", png: Data([1]), filename: "a.png", content: "")
         }
     }
+
+    @Test func postingAnImageNeverRetriesAServerError() async {
+        // A 5xx may mean the message went through anyway; sending again could post it twice.
+        let transport = FakeTransport { _, hits in
+            hits == 0 ? .init(status: 502, body: ["message": "Bad Gateway"]) : .init(body: messageJSON(id: "5"))
+        }
+        let sleeper = SleepRecorder()
+        let client = DiscordClient(token: "abc", transport: transport, sleep: sleeper.sleep)
+
+        await #expect(throws: DiscordError.http(status: 502, message: "Bad Gateway")) {
+            _ = try await client.postImage(channelID: "c1", png: Data([1]), filename: "a.png", content: "")
+        }
+        #expect(transport.requests.count == 1)
+        #expect(sleeper.durations.isEmpty)
+    }
+
+    @Test func readsStillRetryServerErrors() async throws {
+        let transport = FakeTransport { _, hits in
+            hits == 0 ? .init(status: 502, body: ["message": "Bad Gateway"]) : .init(body: [["id": "g1", "name": "Friends"]])
+        }
+        let sleeper = SleepRecorder()
+        let client = DiscordClient(token: "abc", transport: transport, sleep: sleeper.sleep)
+
+        let guilds = try await client.guilds()
+
+        #expect(guilds.count == 1)
+        #expect(transport.requests.count == 2)
+    }
 }

@@ -166,7 +166,8 @@ nonisolated final class DiscordClient: Sendable {
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
-        let message: PostedMessage = try await send(request, path: path)
+        // A 5xx or a dropped connection may mean the message went through, so never send it again by itself.
+        let message: PostedMessage = try await send(request, path: path, retryingFailures: false)
         return message.id
     }
 
@@ -192,9 +193,9 @@ nonisolated final class DiscordClient: Sendable {
         return request
     }
 
-    /// Sends `request`, waiting out rate limits and retrying brief outages, and decodes the reply.
-    /// `path` names the route in the request stats.
-    private func send<T: Decodable>(_ request: URLRequest, path: String) async throws -> T {
+    /// Sends `request`, waiting out rate limits and (unless `retryingFailures` is off) retrying brief outages, and decodes
+    /// the reply. A 429 is always retried, since Discord didn't act on it. `path` names the route in the request stats.
+    private func send<T: Decodable>(_ request: URLRequest, path: String, retryingFailures: Bool = true) async throws -> T {
         var transientFailures = 0
         while true {
             let data: Data
@@ -212,7 +213,7 @@ nonisolated final class DiscordClient: Sendable {
                     route.limit = response.value(forHTTPHeaderField: "X-RateLimit-Limit") ?? route.limit
                     route.bucket = response.value(forHTTPHeaderField: "X-RateLimit-Bucket") ?? route.bucket
                 }
-            } catch let error as URLError where transientFailures < 3 {
+            } catch let error as URLError where retryingFailures && transientFailures < 3 {
                 transientFailures += 1
                 _ = error
                 try await sleep(2)
@@ -232,7 +233,7 @@ nonisolated final class DiscordClient: Sendable {
                 let wait = errorBody?.retryAfter ?? http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 1
                 stats?.record(path: path) { $0.tooManyRequests += 1; $0.tooManyRequestsSeconds += wait }
                 try await sleep(wait)
-            case 500..<600 where transientFailures < 3:
+            case 500..<600 where retryingFailures && transientFailures < 3:
                 transientFailures += 1
                 try await sleep(2)
             default:

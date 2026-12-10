@@ -192,9 +192,14 @@ struct AwardShowHostView: View {
 
     @ViewBuilder private var slidePostsStatus: some View {
         LabeledContent("Slide posts") {
-            if let status = model.slidePosters[guildID]?.status {
-                Text(status.text)
-                    .foregroundStyle(status.isProblem ? .red : .secondary)
+            if let poster = model.slidePosters[guildID], let status = poster.status {
+                HStack {
+                    Text(status.text)
+                        .foregroundStyle(status.isProblem ? .red : .secondary)
+                    if status.canRetry {
+                        Button("Retry", systemImage: "arrow.clockwise") { poster.retry() }
+                    }
+                }
             } else if let channelID = model.showChannelID(guildID: guildID) {
                 Text(model.token.isEmpty ? "Connect with the bot token to post slides"
                      : model.postingPolicy(guildID: guildID) == .never ? "Off"

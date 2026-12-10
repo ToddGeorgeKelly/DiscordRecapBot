@@ -402,6 +402,11 @@ final class RecapModel {
         queueSlides(Slide.changes(from: before, to: session), session: session, guildID: guildID)
     }
 
+    /// True while a reveal waits on its last read of the vote channel. A second Reveal is ignored until it's done.
+    func isRevealing(guildID: String) -> Bool {
+        votePollers[guildID]?.state == .finishing
+    }
+
     // MARK: Posting slides
 
     /// Posting setting picks made this session, by guild ID. Anything else is read from disk.

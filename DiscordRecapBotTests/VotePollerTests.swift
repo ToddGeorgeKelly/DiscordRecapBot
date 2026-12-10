@@ -174,6 +174,18 @@ struct VotePollerTests {
         #expect(poller.state == .stopped)
     }
 
+    @Test func finishingShowsWhileTheLastReadIsInFlightSoTheStageCanSayRevealing() async throws {
+        let channel = FakeChannel([.success([])])
+        let poller = poller(channel, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        var stateDuringRead: VotePoller.State?
+        channel.onFetch = { stateDuringRead = poller.state }
+
+        await poller.finish()
+
+        #expect(stateDuringRead == .finishing)
+        #expect(poller.state == .stopped)
+    }
+
     @Test func finishingGivesUpOnASlowReadSoTheRevealIsntHeldUp() async throws {
         let channel = FakeChannel([.success([try message(id(1))])])
         channel.delay = .seconds(60)

@@ -21,6 +21,7 @@ struct StageView: View {
         .background(.black)
         .environment(\.stageAvatars, StageAvatars(guildID: guildID, users: model.results[guildID]?.archive.users ?? [:],
                                                    cache: .standard))
+        .environment(\.stageIsRevealing, model.isRevealing(guildID: guildID))
         .navigationTitle("\(serverName) · Stage")
         .focusable()
         .focusEffectDisabled()
@@ -219,6 +220,7 @@ private struct StageAward: View {
     let update: (_ change: (inout ShowSession) -> Void) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.stageIsRevealing) private var isRevealing
     /// How far the reveal has played. An award that's already revealed when it comes on screen starts fully shown.
     @State private var phase: RevealPhase
     /// Bumped on each reveal (and each reset) so the reveal sequence restarts or cancels.
@@ -261,6 +263,26 @@ private struct StageAward: View {
                     .foregroundStyle(.white.opacity(0.5))
                     .opacity(isSnapshot ? 0 : 1)
                 Spacer()
+                if tile.state == .predicting, !isSnapshot {
+                    Button { update { $0.reveal() } } label: {
+                        if isRevealing {
+                            Text("Revealing…")
+                        } else {
+                            HStack(spacing: 10) {
+                                Text("Reveal ✦")
+                                Text("Space")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.35)))
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.white.opacity(isRevealing ? 0.3 : 0.5))
+                    .disabled(isRevealing)
+                }
             }
         }
         .padding(40)
@@ -465,6 +487,8 @@ extension EnvironmentValues {
     /// True when the stage is drawn once as a still image to post, not shown live: no controls, and avatars
     /// are read straight from the cache since there's no time to load them.
     @Entry var stageIsSnapshot = false
+    /// True while a reveal waits on its last read of the vote channel, so the stage's Reveal button shows it's on its way.
+    @Entry var stageIsRevealing = false
 }
 
 /// A person's avatar, loaded from the cache in the background (or right away in a snapshot). Initials on a steady color show until it loads,
@@ -721,6 +745,17 @@ extension Award.Column {
     }
     session.backToGrid()
     return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Predicting") {
+    StageContent(session: StagePreviewData.session(predicting: "yapper", voters: 3), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Predicting, revealing") {
+    StageContent(session: StagePreviewData.session(predicting: "yapper", voters: 3), serverName: "The Group Chat")
+        .environment(\.stageIsRevealing, true)
         .frame(width: 1920, height: 1080)
 }
 

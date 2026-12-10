@@ -11,12 +11,19 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var _requests: [URLRequest] = []
-    private let route: (URLRequest, Int) -> Reply
+    private var inFlight = 0
+    private var _maxInFlight = 0
+    private let delay: Duration
+    private let route: @Sendable (URLRequest, Int) -> Reply
 
     var requests: [URLRequest] { lock.withLock { _requests } }
+    /// The most requests that were ever waiting on a reply at the same time.
+    var maxInFlight: Int { lock.withLock { _maxInFlight } }
 
     /// `route` gets the request and how many times that exact URL has been requested before.
-    init(route: @escaping (URLRequest, Int) -> Reply) {
+    /// A non-zero `delay` holds each reply back so overlapping requests can be observed.
+    init(delay: Duration = .zero, route: @escaping @Sendable (URLRequest, Int) -> Reply) {
+        self.delay = delay
         self.route = route
     }
 
@@ -24,8 +31,12 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         let previousHits = lock.withLock {
             let hits = _requests.filter { $0.url == request.url }.count
             _requests.append(request)
+            inFlight += 1
+            _maxInFlight = max(_maxInFlight, inFlight)
             return hits
         }
+        defer { lock.withLock { inFlight -= 1 } }
+        if delay > .zero { try await Task.sleep(for: delay) }
         let reply = route(request, previousHits)
         let data = try JSONSerialization.data(withJSONObject: reply.body, options: [.fragmentsAllowed])
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!

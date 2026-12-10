@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated struct ScanProgress: Sendable {
-    var channelName: String
+    var channelNames: [String]
     var channelsDone: Int
     var channelsTotal: Int
     var messagesCollected: Int
@@ -10,6 +10,9 @@ nonisolated struct ScanProgress: Sendable {
 /// Walks every readable channel and thread in a server and fills in a `ServerArchive`.
 /// Channels already marked complete are skipped, so an interrupted scan can resume.
 nonisolated struct ServerScanner: Sendable {
+    /// How many channels are fetched at once. Discord rate-limits each channel separately,
+    /// so overlapping a few hides the time one channel spends waiting for its limit to reset.
+    static let maxConcurrentChannels = 4
     let client: DiscordClient
 
     func scan(into archive: inout ServerArchive,
@@ -32,42 +35,121 @@ nonisolated struct ServerScanner: Sendable {
         }
 
         let total = archive.channels.count
-        for index in archive.channels.indices where archive.channels[index].status == .pending {
-            try Task.checkCancellation()
-            let channelID = archive.channels[index].id
-            let doneSoFar = archive.channels.filter { $0.status != .pending }.count
-            await onProgress(ScanProgress(channelName: archive.channels[index].name, channelsDone: doneSoFar,
-                                          channelsTotal: total, messagesCollected: archive.messages.count))
+        let queue = archive.channels.indices.filter { archive.channels[$0].status == .pending }
+        var nextInQueue = 0
+        var running: [Int: Int] = [:] // channel index → messages collected so far
+        let (events, sink) = AsyncStream.makeStream(of: ChannelEvent.self)
+        defer { sink.finish() }
 
-            // Drop partial results from an interrupted earlier attempt at this channel.
-            archive.messages.removeAll { $0.channelID == channelID }
-            var collected: [ArchivedMessage] = []
-            do {
-                try await client.messages(channelID: channelID, from: archive.rangeStart, to: archive.rangeEnd) { page in
-                    for message in page {
-                        var archived = ArchivedMessage(message)
-                        remember(message.author, in: &archive)
-                        if includeReactors {
-                            let (reactions, reactors) = try await withReactors(archived)
-                            archived.reactions = reactions
-                            reactors.forEach { remember($0, in: &archive) }
+        // Children only fetch; this task alone touches the archive and calls the callbacks.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            func startChannels() {
+                while running.count < Self.maxConcurrentChannels, nextInQueue < queue.count {
+                    let index = queue[nextInQueue]
+                    nextInQueue += 1
+                    let channelID = archive.channels[index].id
+                    // Drop partial results from an interrupted earlier attempt at this channel.
+                    archive.messages.removeAll { $0.channelID == channelID }
+                    running[index] = 0
+                    let (start, end) = (archive.rangeStart, archive.rangeEnd)
+                    group.addTask {
+                        do {
+                            let result = try await scanChannel(index, id: channelID, from: start, to: end,
+                                                               includeReactors: includeReactors) { collected in
+                                sink.yield(.page(index: index, collected: collected))
+                            }
+                            sink.yield(.finished(result))
+                        } catch {
+                            sink.yield(.failed(error))
                         }
-                        collected.append(archived)
                     }
-                    await onProgress(ScanProgress(channelName: archive.channels[index].name, channelsDone: doneSoFar,
-                                                  channelsTotal: total, messagesCollected: archive.messages.count + collected.count))
                 }
-                archive.channels[index].status = .complete
-            } catch let error as DiscordError {
-                guard case .http(let status, _) = error, status == 403 || status == 404 else { throw error }
-                archive.channels[index].status = .noAccess
+            }
+            func reportProgress() async {
+                await onProgress(ScanProgress(
+                    channelNames: running.keys.sorted().map { archive.channels[$0].name },
+                    channelsDone: archive.channels.filter { $0.status != .pending }.count,
+                    channelsTotal: total, messagesCollected: archive.messages.count + running.values.reduce(0, +)))
             }
 
-            archive.messages += collected
-            archive.channels[index].messageCount = collected.count
-            archive.lastUpdated = Date()
-            await onChannelFinished(archive)
+            try Task.checkCancellation()
+            startChannels()
+            guard !running.isEmpty else { return }
+            await reportProgress()
+            eventLoop: for await event in events {
+                switch event {
+                case let .page(index, collected):
+                    running[index] = collected
+                    await reportProgress()
+                case let .failed(error):
+                    throw error // leaving the group cancels the other channels
+                case let .finished(result):
+                    running[result.index] = nil
+                    archive.channels[result.index].status = result.status
+                    archive.channels[result.index].messageCount = result.messages.count
+                    archive.messages += result.messages
+                    result.users.forEach { remember($0, in: &archive) }
+                    archive.lastUpdated = Date()
+                    await onChannelFinished(archive)
+                    try Task.checkCancellation()
+                    startChannels()
+                    if running.isEmpty { break eventLoop }
+                    await reportProgress()
+                }
+            }
+            // The stream only ends early when this task is cancelled.
+            if !running.isEmpty { throw CancellationError() }
         }
+    }
+
+    // MARK: One channel
+
+    /// What a channel's child task tells the parent task.
+    private enum ChannelEvent: Sendable {
+        case page(index: Int, collected: Int)
+        case finished(ChannelResult)
+        case failed(any Error)
+    }
+
+    private struct ChannelResult: Sendable {
+        let index: Int
+        let status: ArchivedChannel.Status
+        let messages: [ArchivedMessage]
+        /// Authors and reactors, first sighting only, in the order they were seen.
+        let users: [DiscordUser]
+    }
+
+    /// Fetches one channel's messages (and reactors) without touching the archive.
+    /// A channel the bot can't read comes back as `.noAccess` with whatever it got so far.
+    private func scanChannel(_ index: Int, id channelID: String, from start: Date, to end: Date, includeReactors: Bool,
+                             onPage: @Sendable (Int) -> Void) async throws -> ChannelResult {
+        var collected: [ArchivedMessage] = []
+        var users: [DiscordUser] = []
+        var seen = Set<String>()
+        func see(_ user: DiscordUser) {
+            if seen.insert(user.id).inserted { users.append(user) }
+        }
+        let status: ArchivedChannel.Status
+        do {
+            try await client.messages(channelID: channelID, from: start, to: end) { page in
+                for message in page {
+                    var archived = ArchivedMessage(message)
+                    see(message.author)
+                    if includeReactors {
+                        let (reactions, reactors) = try await withReactors(archived)
+                        archived.reactions = reactions
+                        reactors.forEach(see)
+                    }
+                    collected.append(archived)
+                }
+                onPage(collected.count)
+            }
+            status = .complete
+        } catch let error as DiscordError {
+            guard case .http(let code, _) = error, code == 403 || code == 404 else { throw error }
+            status = .noAccess
+        }
+        return ChannelResult(index: index, status: status, messages: collected, users: users)
     }
 
     // MARK: Helpers

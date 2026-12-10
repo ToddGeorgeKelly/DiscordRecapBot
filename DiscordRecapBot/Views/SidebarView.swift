@@ -99,9 +99,9 @@ struct SidebarView: View {
             if let progress = model.progress {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: Double(progress.channelsDone), total: Double(max(progress.channelsTotal, 1)))
-                    Text("#\(progress.channelName)")
+                    Text(progress.channelNames.map { "#\($0)" }.joined(separator: ", "))
                         .font(.callout.weight(.medium))
-                    Text("Channel \(progress.channelsDone + 1) of \(progress.channelsTotal) · \(progress.messagesCollected.formatted()) messages")
+                    Text("\(progress.channelsDone) of \(progress.channelsTotal) channels done · \(progress.messagesCollected.formatted()) messages")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

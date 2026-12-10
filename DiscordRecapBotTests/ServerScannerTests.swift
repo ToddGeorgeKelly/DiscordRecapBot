@@ -119,4 +119,96 @@ struct ServerScannerTests {
 
         #expect(transport.requests.contains { $0.url!.path == "/api/v10/channels/c1/messages" } == false)
     }
+
+    /// A server with channels c1...c6: c3 is forbidden, the rest each hold two messages
+    /// (one with a 🔥 reaction from "fan"), and c1 spans two pages.
+    private func busyServer(delay: Duration = .zero) -> FakeTransport {
+        let start = start
+        return FakeTransport(delay: delay) { request, _ in
+            let path = request.url!.path
+            let parts = path.split(separator: "/").map(String.init)
+            switch path {
+            case "/api/v10/guilds/g1/channels":
+                return .init(body: (1...6).map { ["id": "c\($0)", "name": "chan\($0)", "type": 0] })
+            case "/api/v10/guilds/g1/threads/active":
+                return .init(body: ["threads": []])
+            case "/api/v10/channels/c3/messages":
+                return .init(status: 403, body: ["message": "Missing Access"])
+            case let p where p.contains("/reactions/"):
+                return .init(body: [["id": "fan", "username": "fan"]])
+            case let p where p.hasSuffix("/messages"):
+                let channel = parts[3]
+                let base = UInt64(channel.dropFirst())! * 1000
+                if channel == "c1", request.query("after") == snowflake(start) {
+                    // A full first page, so the client asks for a second one.
+                    return .init(body: (1...100).map { messageJSON(id: snowflake(start, plus: (base + UInt64($0)) << 22),
+                                                                   channel: channel, author: "a\(channel)") })
+                }
+                let offset: UInt64 = channel == "c1" ? 200 : 0
+                return .init(body: [
+                    messageJSON(id: snowflake(start, plus: (base + offset + 1) << 22), channel: channel, author: "a\(channel)",
+                                reactions: [["count": 1, "emoji": ["id": NSNull(), "name": "🔥"]]]),
+                    messageJSON(id: snowflake(start, plus: (base + offset + 2) << 22), channel: channel, author: "b\(channel)"),
+                ])
+            default:
+                return .init(body: ["threads": [], "has_more": false])
+            }
+        }
+    }
+
+    @Test func scansSeveralChannelsAtOnceButNoMoreThanFour() async throws {
+        let transport = busyServer(delay: .milliseconds(30))
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+
+        try await ServerScanner(client: client).scan(into: &archive, includeReactors: true) { _ in }
+
+        #expect(transport.maxInFlight > 1)
+        #expect(transport.maxInFlight <= ServerScanner.maxConcurrentChannels)
+        #expect(ServerScanner.maxConcurrentChannels == 4)
+    }
+
+    @Test func parallelScanCollectsEveryChannelsMessagesReactorsAndStatus() async throws {
+        let client = DiscordClient(token: "abc", transport: busyServer(delay: .milliseconds(5)), sleep: SleepRecorder().sleep)
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+        // Leftovers from an interrupted run of c2 must be replaced, not duplicated.
+        archive.channels = [ArchivedChannel(id: "c2", name: "chan2", status: .pending)]
+        let stale = try JSONDecoder.discord.decode(DiscordMessage.self, from: JSONSerialization.data(
+            withJSONObject: messageJSON(id: snowflake(start, plus: 2001 << 22), channel: "c2", author: "ac2")))
+        archive.messages = [ArchivedMessage(stale)]
+        var finishedSnapshots = 0
+        var lastProgress: ScanProgress?
+
+        try await ServerScanner(client: client).scan(
+            into: &archive, includeReactors: true,
+            onProgress: { lastProgress = $0 },
+            onChannelFinished: { _ in finishedSnapshots += 1 })
+
+        let counts = Dictionary(uniqueKeysWithValues: archive.channels.map { ($0.id, $0.messageCount) })
+        #expect(counts == ["c1": 102, "c2": 2, "c3": 0, "c4": 2, "c5": 2, "c6": 2])
+        #expect(archive.channels.first { $0.id == "c3" }?.status == .noAccess)
+        #expect(archive.channels.filter { $0.id != "c3" }.allSatisfy { $0.status == .complete })
+        #expect(archive.messages.count == 110)
+        #expect(Set(archive.messages.map(\.id)).count == 110)
+        for channel in ["c1", "c2", "c4", "c5", "c6"] {
+            #expect(archive.messages.filter { $0.channelID == channel }.count == counts[channel])
+            #expect(archive.users["a\(channel)"] != nil)
+        }
+        #expect(archive.users["fan"]?.displayName == "fan")
+        #expect(archive.messages.filter { $0.reactions.first?.userIDs == ["fan"] }.count == 5)
+        #expect(finishedSnapshots == 6)
+        #expect(lastProgress?.channelsTotal == 6)
+    }
+
+    @Test func progressNamesEveryChannelInFlight() async throws {
+        let client = DiscordClient(token: "abc", transport: busyServer(delay: .milliseconds(30)), sleep: SleepRecorder().sleep)
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+        var mostAtOnce = 0
+
+        try await ServerScanner(client: client).scan(into: &archive, includeReactors: false) { progress in
+            mostAtOnce = max(mostAtOnce, progress.channelNames.count)
+        }
+
+        #expect(mostAtOnce == 4)
+    }
 }

@@ -61,6 +61,10 @@ struct SlidePostingTests {
 
     @Test func finalePostsEachHaikuThenTheScoreboard() {
         var session = session(haikus: [haiku("h1"), haiku("h2")])
+        session.select("yapper")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        session.reveal()
+        session.backToGrid()
         session.toggleHaiku("h2")
         session.toggleHaiku("h1")
         #expect(slides(&session) { $0.startFinale() } == [.haiku("h2")])
@@ -71,7 +75,20 @@ struct SlidePostingTests {
 
     @Test func aFinaleWithNoHaikusGoesStraightToTheScoreboardSlide() {
         var session = session()
+        session.select("yapper")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        session.reveal()
         #expect(slides(&session) { $0.startFinale() } == [.scoreboard])
+    }
+
+    @Test func withNoVotesTheFinaleOffersNoScoreboardSlide() {
+        var session = session(haikus: [haiku("h1")])
+        session.toggleHaiku("h1")
+        #expect(slides(&session) { $0.startFinale() } == [.haiku("h1")])
+        #expect(slides(&session) { $0.advance() } == [])
+
+        var empty = self.session()
+        #expect(slides(&empty) { $0.startFinale() } == [])
     }
 
     @Test func postsDescribeTheirSlide() {

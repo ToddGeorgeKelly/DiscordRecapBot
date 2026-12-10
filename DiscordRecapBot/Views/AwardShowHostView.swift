@@ -84,12 +84,14 @@ struct AwardShowHostView: View {
                     }
                     .disabled(session.currentTile.map { $0.state == .notRun } ?? true)
                     Button("Finale", systemImage: "flag.checkered") { update { $0.startFinale() } }
+                        .disabled(!session.hasFinale)
+                        .help(session.hasFinale ? "" : "Pick a haiku below. The scoreboard only appears once someone has voted on a revealed award.")
                 }
                 if session.currentHaiku != nil || session.screen == .scoreboard {
                     HStack {
                         Button("Previous", systemImage: "chevron.left") { update { $0.previous() } }
                         Button("Next", systemImage: "chevron.right") { update { $0.advance() } }
-                            .disabled(session.screen == .scoreboard)
+                            .disabled(session.isLastSlide)
                     }
                 }
             }
@@ -119,7 +121,7 @@ struct AwardShowHostView: View {
             } header: {
                 Text("Finale haikus (\(session.finaleHaikus.count) picked)")
             } footer: {
-                Text("Picked haikus play one at a time, in the order you picked them, before the prediction scoreboard.")
+                Text("Picked haikus play one at a time, in the order you picked them, before the prediction scoreboard. If nobody voted, the show ends on the last haiku.")
             }
         }
         .formStyle(.grouped)

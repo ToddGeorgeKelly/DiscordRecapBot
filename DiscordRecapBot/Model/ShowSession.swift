@@ -11,7 +11,7 @@ nonisolated struct ShowSession: Sendable {
         case award(String)
         /// The finale's haiku slides, by index into `finaleHaikus`.
         case haiku(Int)
-        /// The prediction scoreboard that closes the show.
+        /// The prediction scoreboard that closes the show, when anyone voted on a revealed award.
         case scoreboard
     }
 
@@ -70,7 +70,11 @@ nonisolated struct ShowSession: Sendable {
         case .award:
             if currentTile?.state == .predicting { reveal() } else { backToGrid() }
         case .haiku(let index):
-            screen = index + 1 < finaleHaikus.count ? .haiku(index + 1) : .scoreboard
+            if index + 1 < finaleHaikus.count {
+                screen = .haiku(index + 1)
+            } else if hasScoreboard {
+                screen = .scoreboard
+            }
         }
     }
 
@@ -131,10 +135,30 @@ nonisolated struct ShowSession: Sendable {
         }
     }
 
+    /// Whether anyone voted on a revealed award. With no votes the whole show, the finale skips the empty scoreboard.
+    var hasScoreboard: Bool { !show.scoreboard.isEmpty }
+
+    /// Whether the finale has anything to show: a picked haiku or the scoreboard.
+    var hasFinale: Bool { !finaleHaikus.isEmpty || hasScoreboard }
+
+    /// Whether the stage is on the finale's last slide, so there's no Next.
+    var isLastSlide: Bool {
+        switch screen {
+        case .scoreboard: true
+        case .haiku(let index): index + 1 >= finaleHaikus.count && !hasScoreboard
+        case .grid, .award: false
+        }
+    }
+
     /// The first haiku slide, or straight to the scoreboard when none are picked.
+    /// With nothing to show, votes close and the stage stays on the grid.
     mutating func startFinale() {
         show.close()
-        screen = finaleHaikus.isEmpty ? .scoreboard : .haiku(0)
+        if !finaleHaikus.isEmpty {
+            screen = .haiku(0)
+        } else {
+            screen = hasScoreboard ? .scoreboard : .grid
+        }
     }
 
     // MARK: Status

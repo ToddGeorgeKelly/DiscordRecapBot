@@ -15,6 +15,16 @@ struct ShowSessionTests {
         ShowSession(show: game.show(), haikus: haikus)
     }
 
+    /// A show where Bob predicted the Yapper award and it was revealed, so the scoreboard has someone on it.
+    func votedSession(haikus: [Haiku.Found] = []) -> ShowSession {
+        var session = session(haikus: haikus)
+        session.select("yapper")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        session.reveal()
+        session.backToGrid()
+        return session
+    }
+
     // MARK: Award show additions
 
     @Test func votersAreEveryoneButBotsHiddenPeopleAndTheHostSortedByName() {
@@ -215,7 +225,7 @@ struct ShowSessionTests {
     }
 
     @Test func finaleShowsEachHaikuThenTheScoreboard() {
-        var session = session(haikus: [haiku("1"), haiku("2")])
+        var session = votedSession(haikus: [haiku("1"), haiku("2")])
         session.toggleHaiku("1")
         session.toggleHaiku("2")
         session.startFinale()
@@ -237,17 +247,59 @@ struct ShowSessionTests {
     }
 
     @Test func finaleWithNoHaikusGoesStraightToTheScoreboard() {
-        var session = session()
+        var session = votedSession()
+        #expect(session.hasFinale)
         session.startFinale()
         #expect(session.screen == .scoreboard)
         session.previous()
         #expect(session.screen == .scoreboard)
     }
 
+    @Test func withNoVotesTheFinaleEndsOnTheLastHaiku() {
+        var session = session(haikus: [haiku("1"), haiku("2")])
+        session.toggleHaiku("1")
+        session.toggleHaiku("2")
+        #expect(session.hasFinale)
+        #expect(!session.hasScoreboard)
+        session.startFinale()
+        session.advance()
+        #expect(session.screen == .haiku(1))
+        #expect(session.isLastSlide)
+        session.advance()
+        #expect(session.screen == .haiku(1), "no empty scoreboard after the last haiku")
+    }
+
+    @Test func votesOnAnAwardThatWasNeverRevealedDontMakeAScoreboard() {
+        var session = session()
+        session.select("yapper")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        session.backToGrid()
+        #expect(!session.hasScoreboard)
+    }
+
+    @Test func withNoVotesAndNoHaikusThereIsNoFinale() {
+        var session = session()
+        session.select("yapper")
+        #expect(!session.hasFinale)
+        session.startFinale()
+        #expect(session.screen == .grid, "nothing to show, so the stage goes back to the grid")
+        #expect(session.show.predicting == nil)
+    }
+
+    @Test func theScoreboardAndLastHaikuAreTheLastSlides() {
+        var session = votedSession(haikus: [haiku("1")])
+        session.toggleHaiku("1")
+        session.startFinale()
+        #expect(!session.isLastSlide)
+        session.advance()
+        #expect(session.isLastSlide)
+    }
+
     // MARK: Status
 
     @Test func statusDescribesWhatsOnStage() {
         var session = session(haikus: [haiku("1")])
+        session.toggleHaiku("1")
         #expect(session.status == "The grid")
         session.select("yapper")
         #expect(session.status == "🗣️ Certified Yapper: taking predictions (0 votes)")
@@ -255,7 +307,6 @@ struct ShowSessionTests {
         #expect(session.status == "🗣️ Certified Yapper: taking predictions (1 vote)")
         session.reveal()
         #expect(session.status == "🗣️ Certified Yapper: revealed")
-        session.toggleHaiku("1")
         session.startFinale()
         #expect(session.status == "Finale: haiku 1 of 1")
         session.advance()

@@ -19,14 +19,32 @@ nonisolated struct ServerResults: Sendable {
     /// The host's NSFW channel picks, or nil to use Discord's flags.
     private(set) var nsfwOverride: Set<String>?
     var nsfwChannelIDs: Set<String> { archive.nsfwChannelIDs(override: nsfwOverride) }
+    /// Which awards the host cuts or forces.
+    private(set) var awardSettings = AwardSettings()
 
-    init(archive: ServerArchive, omitted: Set<String>, omitsFormerMembers: Bool = false, nsfwOverride: Set<String>?) {
+    init(archive: ServerArchive, omitted: Set<String>, omitsFormerMembers: Bool = false, nsfwOverride: Set<String>?,
+         awardSettings: AwardSettings = AwardSettings()) {
         self.archive = archive
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
         self.omitted = omitted
         self.omitsFormerMembers = omitsFormerMembers
+        self.awardSettings = awardSettings
         setNSFWChannels(nsfwOverride)
+    }
+
+    /// Whether an award is shown, judged on the boards after omitting people.
+    func visibility(of award: Award) -> AwardFilter.Visibility {
+        AwardFilter.visibility(for: award, boards: boards + afterHoursBoards, settings: awardSettings)
+    }
+
+    /// These awards minus the ones that are cut or hidden, in the same order.
+    func shownAwards(_ awards: [Award]) -> [Award] {
+        awards.filter { visibility(of: $0).isShown }
+    }
+
+    mutating func setAwardSettings(_ settings: AwardSettings) {
+        awardSettings = settings
     }
 
     /// Hides these people everywhere; their messages still count toward everyone else's numbers.
@@ -64,7 +82,8 @@ nonisolated struct ServerResults: Sendable {
     private init(archive: ServerArchive, settingsFrom store: ArchiveStore) {
         self.init(archive: archive, omitted: store.omitted(guildID: archive.guildID),
                   omitsFormerMembers: store.omitsFormerMembers(guildID: archive.guildID),
-                  nsfwOverride: store.nsfwOverride(guildID: archive.guildID))
+                  nsfwOverride: store.nsfwOverride(guildID: archive.guildID),
+                  awardSettings: store.awardSettings(guildID: archive.guildID))
     }
 
     /// Reapplies any settings the host saved while these results were being built. Doesn't recompute the main leaderboards.
@@ -77,6 +96,7 @@ nonisolated struct ServerResults: Sendable {
         if results.omitted != omitted { results.setOmitted(omitted) }
         let nsfwOverride = store.nsfwOverride(guildID: guildID)
         if results.nsfwOverride != nsfwOverride { results.setNSFWChannels(nsfwOverride) }
+        results.setAwardSettings(store.awardSettings(guildID: guildID))
         return results
     }
 }
@@ -227,6 +247,16 @@ final class RecapModel {
             }
         } catch {
             errorMessage = "Couldn't save the NSFW channels: \(error.localizedDescription)"
+        }
+    }
+
+    /// Saves which awards are cut or forced for this server and applies it right away.
+    func setAwardSettings(_ settings: AwardSettings, guildID: String) {
+        results[guildID]?.setAwardSettings(settings)
+        do {
+            try store.saveAwardSettings(settings, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the award settings: \(error.localizedDescription)"
         }
     }
 

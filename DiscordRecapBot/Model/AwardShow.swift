@@ -38,6 +38,14 @@ extension Award {
     }
 }
 
+extension Award.Column {
+    /// The awards in this column, top to bottom.
+    nonisolated var awards: [Award] {
+        let all = Award.all + Award.afterHours
+        return awardIDs.compactMap { id in all.first { $0.id == id } }
+    }
+}
+
 /// The live prediction game: the host opens award tiles one at a time, chat votes on who'll win, then the winner is revealed.
 /// Pure state; polling Discord and drawing the stage live elsewhere.
 nonisolated struct AwardShow: Sendable {
@@ -109,12 +117,14 @@ nonisolated struct AwardShow: Sendable {
 
     /// Show these columns' After Hours tiles. Off by default.
     var includesAfterHours = false
-    /// Award IDs the host unticked before the show.
-    var leftOff: Set<String> = []
+    /// Which awards the host cuts or forces; the same settings as the sidebar.
+    var awardSettings = AwardSettings()
     /// The award whose votes are open, if any.
     private(set) var predicting: String?
 
     private let awards: [Award]
+    /// Every board, After Hours included, for judging which awards are cut.
+    private let boards: [Leaderboard]
     private let winners: [String: [Leaderboard.Entry]]
     private let candidates: [Candidate]
     private let hostID: String
@@ -125,8 +135,11 @@ nonisolated struct AwardShow: Sendable {
     private var revealed: [String: [String: String]] = [:]
 
     /// `hidden` is everyone left out of the results (omitted, and former members if the host hides them); they can't win.
-    init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String) {
+    init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
+         awardSettings: AwardSettings = AwardSettings()) {
         let allBoards = boards + afterHoursBoards
+        self.boards = allBoards
+        self.awardSettings = awardSettings
         awards = Award.all + Award.afterHours
         var winners: [String: [Leaderboard.Entry]] = [:]
         for award in awards {
@@ -234,7 +247,8 @@ nonisolated struct AwardShow: Sendable {
     // MARK: Helpers
 
     private func isOnGrid(_ awardID: String) -> Bool {
-        winners[awardID] != nil && !leftOff.contains(awardID)
+        guard winners[awardID] != nil, let award = awards.first(where: { $0.id == awardID }) else { return false }
+        return AwardFilter.visibility(for: award, boards: boards, settings: awardSettings).isShown
             && (includesAfterHours || !Award.afterHours.contains { $0.id == awardID })
     }
 

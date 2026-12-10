@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SidebarItem: Hashable {
     enum Page: Hashable {
         case omitted
+        case manageAwards
         case nsfwChannels
         case award(Award.ID)
         case haikus
@@ -104,8 +105,10 @@ struct SidebarView: View {
     private func serverRows(_ results: ServerResults, guildID: String) -> some View {
         Label("Omitted people (\(results.omitted.count))", systemImage: "person.crop.circle.badge.minus")
             .tag(SidebarItem(guildID: guildID, page: .omitted))
+        Label("Manage awards", systemImage: "slider.horizontal.3")
+            .tag(SidebarItem(guildID: guildID, page: .manageAwards))
         group("Awards", guildID: guildID, openByDefault: true) {
-            awardRows(Award.all, boards: results.boards, guildID: guildID)
+            awardRows(results.shownAwards(Award.all), boards: results.boards, guildID: guildID)
         }
         group("🔞 After Hours", guildID: guildID, openByDefault: false) {
             Label("NSFW channels (\(results.nsfwChannelIDs.count))", systemImage: "eye.slash")
@@ -115,7 +118,7 @@ struct SidebarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                awardRows(Award.afterHours, boards: results.afterHoursBoards, guildID: guildID)
+                awardRows(results.shownAwards(Award.afterHours), boards: results.afterHoursBoards, guildID: guildID)
             }
         }
         group("Poetry Corner", guildID: guildID, openByDefault: true) {

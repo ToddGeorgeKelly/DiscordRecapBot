@@ -75,12 +75,22 @@ struct AwardShowTests {
         #expect(grid.flatMap(\.tiles).allSatisfy { $0.state == .notRun })
     }
 
-    @Test func untickedAwardsAreLeftOff() {
+    @Test func awardsTheHostHidesAreLeftOff() {
         var game = show()
-        game.leftOff = ["yapper", "duo"]
+        game.awardSettings.overrides = ["yapper": .hide, "duo": .hide]
         #expect(game.tiles.map(\.column) == [.volumeAndTiming, .leastOfUs])
         #expect(game.tiles[0].tiles.map(\.id) == ["novelist", "weekend"])
         do { let counted = game.open("yapper"); #expect(counted == false) }
+    }
+
+    @Test func awardsWithTooFewPeopleAreLeftOffUnlessForcedOn() {
+        var game = show()
+        game.awardSettings.minimumPeople = 3
+        #expect(tile("duo", in: game) == nil) // only 2 pairs
+        #expect(tile("yapper", in: game) != nil)
+
+        game.awardSettings.overrides = ["duo": .show]
+        #expect(tile("duo", in: game) != nil)
     }
 
     @Test func afterHoursTilesShowOnlyWhenTurnedOn() {

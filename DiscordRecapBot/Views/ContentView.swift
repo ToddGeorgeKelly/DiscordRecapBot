@@ -19,7 +19,7 @@ struct ContentView: View {
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .omitted, .nsfwChannels, .haikus, nil: nil
+        case .omitted, .manageAwards, .nsfwChannels, .haikus, nil: nil
         }
     }
 
@@ -34,6 +34,10 @@ struct ContentView: View {
                                omitsFormerMembers: results.omitsFormerMembers,
                                onToggleFormerMembers: { model.setOmitsFormerMembers($0, guildID: guildID) }) {
                     model.setOmitted($0, guildID: guildID)
+                }
+            } else if selection?.page == .manageAwards, let results, let guildID = selection?.guildID {
+                ManageAwardsView(boards: results.boards + results.afterHoursBoards, settings: results.awardSettings) {
+                    model.setAwardSettings($0, guildID: guildID)
                 }
             } else if selection?.page == .nsfwChannels, let results, let guildID = selection?.guildID {
                 NSFWChannelsView(channels: results.archive.channels, selected: results.nsfwChannelIDs,

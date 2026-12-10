@@ -32,11 +32,11 @@ nonisolated struct ArchiveStore: Sendable {
         var id: String { guildID }
     }
 
-    /// Every server archive in the folder, sorted by name. Stats files and unreadable archives are skipped.
+    /// Every server archive in the folder, sorted by name. Stats files, settings files, and unreadable archives are skipped.
     func savedServers() -> [SavedServer] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files
-            .filter { $0.pathExtension == "json" }
+            .filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasSuffix("-awards.json") }
             .compactMap { try? JSONDecoder().decode(SavedServer.self, from: Data(contentsOf: $0)) }
             .sorted { $0.guildName.localizedStandardCompare($1.guildName) == .orderedAscending }
     }
@@ -97,6 +97,24 @@ nonisolated struct ArchiveStore: Sendable {
         if FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.removeItem(at: file)
         }
+    }
+
+    private func awardSettingsURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-awards.json")
+    }
+
+    /// Which awards the host cuts or forces for this server. Defaults when never saved.
+    func awardSettings(guildID: String) -> AwardSettings {
+        guard let data = try? Data(contentsOf: awardSettingsURL(guildID: guildID)),
+              let settings = try? JSONDecoder().decode(AwardSettings.self, from: data) else { return AwardSettings() }
+        return settings
+    }
+
+    func saveAwardSettings(_ settings: AwardSettings, guildID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(settings).write(to: awardSettingsURL(guildID: guildID), options: .atomic)
     }
 
     func delete(guildID: String) throws {

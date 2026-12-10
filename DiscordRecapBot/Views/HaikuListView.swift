@@ -48,9 +48,9 @@ struct HaikuListView: View {
 #Preview {
     HaikuListView(haikus: [
         .init(messageID: "1", lines: ["An old silent pond,", "a frog jumps into the pond.", "Splash! Silence again"],
-              author: "Alice", channel: "#general", date: .now),
+              author: "Alice", authorID: "a", channel: "#general", date: .now),
         .init(messageID: "2", lines: ["Haikus are easy.", "But often they don't make sense.", "Refrigerator."],
-              author: "Bob", channel: "#memes", date: .now.addingTimeInterval(-86400 * 40)),
+              author: "Bob", authorID: "b", channel: "#memes", date: .now.addingTimeInterval(-86400 * 40)),
     ])
     .frame(width: 700, height: 600)
 }

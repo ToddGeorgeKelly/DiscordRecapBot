@@ -41,6 +41,21 @@ nonisolated struct ArchiveStore: Sendable {
             .sorted { $0.guildName.localizedStandardCompare($1.guildName) == .orderedAscending }
     }
 
+    private func omittedURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-omitted.txt")
+    }
+
+    /// User IDs hidden from this server's results, one per line on disk.
+    func omitted(guildID: String) -> Set<String> {
+        guard let text = try? String(contentsOf: omittedURL(guildID: guildID), encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").map(String.init))
+    }
+
+    func saveOmitted(_ userIDs: Set<String>, guildID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try userIDs.sorted().joined(separator: "\n").write(to: omittedURL(guildID: guildID), atomically: true, encoding: .utf8)
+    }
+
     func delete(guildID: String) throws {
         let file = url(guildID: guildID)
         if FileManager.default.fileExists(atPath: file.path) {

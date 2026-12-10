@@ -149,7 +149,7 @@ nonisolated enum RecapStats {
                        minMessages: Int = 0, detail: (Tally) -> String? = { _ in nil },
                        _ value: (Tally) -> Double) -> Leaderboard {
             let entries = tallies.filter { $0.value.messages >= minMessages }.map { userID, tally in
-                Leaderboard.Entry(id: userID, label: name(userID), value: value(tally), detail: detail(tally))
+                Leaderboard.Entry(id: userID, label: name(userID), value: value(tally), detail: detail(tally), people: [userID])
             }
             let blurb = minMessages > 0 ? "\(blurb) (min. \(minMessages) messages)" : blurb
             return Leaderboard(id: id, title: title, blurb: blurb, category: category, entries: sorted(entries))
@@ -237,13 +237,13 @@ nonisolated enum RecapStats {
             .prefix(25)
             .map { item in
                 Leaderboard.Entry(id: item.message.id, label: name(item.message.authorID), value: Double(item.count),
-                                  detail: String(item.message.content.prefix(120)))
+                                  detail: String(item.message.content.prefix(120)), people: [item.message.authorID])
             }
         let longest: [Leaderboard.Entry] = archive.messages
             .filter { isHuman($0.authorID) }
             .map { message in
                 Leaderboard.Entry(id: message.id, label: name(message.authorID), value: Double(message.content.count),
-                                  detail: String(message.content.prefix(120)))
+                                  detail: String(message.content.prefix(120)), people: [message.authorID])
             }
         boards.append(Leaderboard(id: "longestMessages", title: "Longest messages",
                                   blurb: "The single longest messages, in characters.", category: .style,
@@ -263,6 +263,7 @@ nonisolated enum RecapStats {
                 Haiku.lines(in: message.content).map { lines in
                     Haiku.Found(messageID: message.id, lines: lines,
                                 author: archive.users[message.authorID]?.displayName ?? "Unknown (\(message.authorID.suffix(4)))",
+                                authorID: message.authorID,
                                 channel: "#" + (channelNames[message.channelID] ?? message.channelID), date: message.timestamp)
                 }
             }
@@ -287,7 +288,8 @@ nonisolated enum RecapStats {
         }
         return pairs.map { key, pair in
             let names = [name(pair.first), name(pair.second)].sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            return Leaderboard.Entry(id: key, label: names.joined(separator: " & "), value: Double(pair.count))
+            return Leaderboard.Entry(id: key, label: names.joined(separator: " & "), value: Double(pair.count),
+                                     people: [pair.first, pair.second])
         }
     }
 

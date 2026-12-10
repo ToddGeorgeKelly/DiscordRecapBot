@@ -11,6 +11,7 @@ nonisolated enum Haiku {
         var messageID: String
         var lines: [String]
         var author: String
+        var authorID: String
         var channel: String
         var date: Date
     }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 /// What's selected in the sidebar: one saved server's award, haiku page, or raw stat leaderboard.
 struct SidebarItem: Hashable {
     enum Page: Hashable {
+        case omitted
         case award(Award.ID)
         case haikus
         case board(Leaderboard.ID)
@@ -92,6 +93,8 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func serverRows(_ results: ServerResults, guildID: String) -> some View {
+        Label("Omitted people (\(results.omitted.count))", systemImage: "person.crop.circle.badge.minus")
+            .tag(SidebarItem(guildID: guildID, page: .omitted))
         group("Awards", guildID: guildID, openByDefault: true) {
             ForEach(Award.all) { award in
                 VStack(alignment: .leading, spacing: 2) {

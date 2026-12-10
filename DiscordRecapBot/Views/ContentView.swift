@@ -19,7 +19,7 @@ struct ContentView: View {
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .haikus, nil: nil
+        case .omitted, .haikus, nil: nil
         }
     }
 
@@ -28,7 +28,11 @@ struct ContentView: View {
             SidebarView(model: model, selection: $selection)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320)
         } detail: {
-            if selection?.page == .haikus, let results {
+            if selection?.page == .omitted, let results, let guildID = selection?.guildID {
+                OmitPeopleView(users: Array(results.archive.users.values), omitted: results.omitted) {
+                    model.setOmitted($0, guildID: guildID)
+                }
+            } else if selection?.page == .haikus, let results {
                 HaikuListView(haikus: results.haikus)
             } else if let board = selectedBoard {
                 // New identity per selection so the Most/Least toggle resets to the award's direction.

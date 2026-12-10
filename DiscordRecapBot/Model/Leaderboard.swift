@@ -17,6 +17,8 @@ nonisolated struct Leaderboard: Identifiable, Hashable, Sendable {
         var label: String
         var value: Double
         var detail: String?
+        /// User IDs this row is about (one person, a duo, or a message's author). Empty for server-wide rows.
+        var people: [String] = []
     }
 
     var id: String
@@ -27,6 +29,13 @@ nonisolated struct Leaderboard: Identifiable, Hashable, Sendable {
 
     enum Order: String, CaseIterable, Sendable {
         case most = "Most", least = "Least"
+    }
+
+    /// The board without rows about any of these people. Everyone else keeps their value; ranks close up.
+    func omitting(_ userIDs: Set<String>) -> Leaderboard {
+        var board = self
+        board.entries.removeAll { !userIDs.isDisjoint(with: $0.people) }
+        return board
     }
 
     /// Entries in display order with their rank on the full board.

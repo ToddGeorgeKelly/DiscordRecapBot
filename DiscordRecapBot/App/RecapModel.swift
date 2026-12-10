@@ -1,16 +1,27 @@
 import Foundation
 import Observation
 
-/// One saved server's archive plus everything computed from it.
+/// One saved server's archive plus everything computed from it, minus omitted people.
 struct ServerResults {
-    var archive: ServerArchive
-    var boards: [Leaderboard]
-    var haikus: [Haiku.Found]
+    let archive: ServerArchive
+    private let allBoards: [Leaderboard]
+    private let allHaikus: [Haiku.Found]
+    private(set) var omitted: Set<String> = []
+    private(set) var boards: [Leaderboard] = []
+    private(set) var haikus: [Haiku.Found] = []
 
-    init(archive: ServerArchive) {
+    init(archive: ServerArchive, omitted: Set<String>) {
         self.archive = archive
-        boards = RecapStats.leaderboards(for: archive, timeZone: .current)
-        haikus = RecapStats.haikus(for: archive)
+        allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
+        allHaikus = RecapStats.haikus(for: archive)
+        setOmitted(omitted)
+    }
+
+    /// Hides these people everywhere; their messages still count toward everyone else's numbers.
+    mutating func setOmitted(_ userIDs: Set<String>) {
+        omitted = userIDs
+        boards = allBoards.map { $0.omitting(userIDs) }
+        haikus = allHaikus.filter { !userIDs.contains($0.authorID) }
     }
 }
 
@@ -125,6 +136,16 @@ final class RecapModel {
         scanTask?.cancel()
     }
 
+    /// Saves who's hidden from this server's results and reapplies it right away.
+    func setOmitted(_ userIDs: Set<String>, guildID: String) {
+        results[guildID]?.setOmitted(userIDs)
+        do {
+            try store.saveOmitted(userIDs, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the omitted people: \(error.localizedDescription)"
+        }
+    }
+
     /// Deletes the saved archive so the next scan starts fresh.
     func startOver() {
         guard let id = selectedGuildID else { return }
@@ -141,7 +162,7 @@ final class RecapModel {
     private func finishScan(_ archive: ServerArchive, error: Error?) {
         scanTask = nil
         progress = nil
-        results[archive.guildID] = ServerResults(archive: archive)
+        results[archive.guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: archive.guildID))
         savedServers = store.savedServers()
         expandedGuildIDs.insert(archive.guildID)
         if let error, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
@@ -153,7 +174,7 @@ final class RecapModel {
         guard results[guildID] == nil else { return }
         do {
             if let archive = try store.load(guildID: guildID) {
-                results[guildID] = ServerResults(archive: archive)
+                results[guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: guildID))
             }
         } catch {
             errorMessage = "Couldn't read the saved scan: \(error.localizedDescription)"

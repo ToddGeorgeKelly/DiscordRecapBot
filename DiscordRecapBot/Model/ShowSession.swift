@@ -51,8 +51,9 @@ nonisolated struct ShowSession: Sendable {
         show.reveal()
     }
 
-    /// Back to the grid. A predicting tile keeps its votes open.
+    /// Back to the grid. An unrevealed award's votes close; its guesses come back if it's reopened.
     mutating func backToGrid() {
+        show.close()
         screen = .grid
     }
 
@@ -116,6 +117,7 @@ nonisolated struct ShowSession: Sendable {
 
     /// The first haiku slide, or straight to the scoreboard when none are picked.
     mutating func startFinale() {
+        show.close()
         screen = finaleHaikus.isEmpty ? .scoreboard : .haiku(0)
     }
 

@@ -138,6 +138,8 @@ nonisolated struct AwardShow: Sendable {
     private let botIDs: Set<String>
     private var names: [String: String]
     private var openVotes: [String: Vote] = [:]
+    /// Guesses for awards the host left before revealing, picked back up when they reopen.
+    private var leftVotes: [String: [String: Vote]] = [:]
     /// Each revealed award's final votes: voter → pick.
     private var revealed: [String: [String: String]] = [:]
 
@@ -167,13 +169,22 @@ nonisolated struct AwardShow: Sendable {
 
     // MARK: Running the show
 
-    /// Opens votes for a tile that's on the grid and not yet run. Fails while another tile is predicting.
+    /// Opens votes for a tile that's on the grid and not yet run, with any guesses from when it was left.
+    /// Fails while another tile is predicting.
     @discardableResult
     mutating func open(_ awardID: String) -> Bool {
         guard predicting == nil, revealed[awardID] == nil, isOnGrid(awardID) else { return false }
         predicting = awardID
-        openVotes = [:]
+        openVotes = leftVotes.removeValue(forKey: awardID) ?? [:]
         return true
+    }
+
+    /// Closes votes without revealing; the tile goes back to not-yet-run and keeps its guesses for later.
+    mutating func close() {
+        guard let awardID = predicting else { return }
+        leftVotes[awardID] = openVotes
+        predicting = nil
+        openVotes = [:]
     }
 
     /// Reads a chat message as a vote. Returns whether it counted. The newest vote per person wins.
@@ -198,6 +209,7 @@ nonisolated struct AwardShow: Sendable {
     /// Puts a revealed (or predicting) tile back to not-yet-run and takes back its points.
     mutating func runAgain(_ awardID: String) {
         revealed[awardID] = nil
+        leftVotes[awardID] = nil
         if predicting == awardID {
             predicting = nil
             openVotes = [:]

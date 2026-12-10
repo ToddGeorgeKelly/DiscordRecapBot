@@ -62,7 +62,16 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
         Award(id: "main_character", emoji: "🎬", name: "Main Character Day", goesTo: "Most messages in a single day", boardID: "bestDay"),
         Award(id: "ghost", emoji: "👻", name: "The Ghost", goesTo: "Fewest messages (10+ to qualify)", boardID: "messagesTenPlus", pick: .least),
         Award(id: "accidental_poet", emoji: "🌸", name: "Accidental Poet", goesTo: "Most messages that are secretly haikus", boardID: "haikus"),
+        Award(id: "pangram", emoji: "🔤", name: "Accidental Pangram", goesTo: "Most messages that use every letter from A to Z",
+              boardID: "pangrams"),
+        Award(id: "palindrome", emoji: "🔁", name: "Accidental Palindrome", goesTo: "Most messages that read the same backward",
+              boardID: "palindromes"),
+        Award(id: "keyboard_smash", emoji: "⌨️", name: "Keyboard Smash", goesTo: "Most asdfjkl-style keyboard smashes", boardID: "keyboardSmashes"),
+        Award(id: "nice", emoji: "😏", name: "Nice.", goesTo: "Most messages with a 69 or 420 in them", boardID: "nice"),
+        Award(id: "make_a_wish", emoji: "🌠", name: "Make a Wish", goesTo: "Most messages sent at exactly 11:11", boardID: "wishes"),
+        Award(id: "talking_to_myself", emoji: "🪞", name: "Talking to Myself", goesTo: "Most replies to their own messages", boardID: "selfReplies"),
         Award(id: "duo", emoji: "💞", name: "Server Couple of the Year", goesTo: "The pair who reply to and ping each other most", boardID: "duos"),
+        Award(id: "jinx", emoji: "👯", name: "Jinx!", goesTo: "The pair who send the same message within 10 seconds most", boardID: "jinxes"),
     ]
 
     /// The 🔞 After Hours awards, decided only by NSFW channels. A separate block from `all`.

@@ -11,6 +11,7 @@ nonisolated enum RecapStats {
         var reactionsGiven = 0, reactionsReceived = 0, selfReacts = 0
         var characters = 0, workHours = 0, images = 0, gifs = 0, emojis = 0
         var monologues = 0, chatKills = 0, chatRevivals = 0, haikus = 0
+        var pangrams = 0, palindromes = 0, keyboardSmashes = 0, nice = 0, wishes = 0, selfReplies = 0
         var channels = Set<String>()
         /// Messages per day, keyed by day number, with the first timestamp seen that day.
         var days: [Int: (count: Int, date: Date)] = [:]
@@ -37,6 +38,8 @@ nonisolated enum RecapStats {
     static let monologueGap: TimeInterval = 10 * 60
     /// Minimum messages for the per-message averages and rates.
     static let rateMinimum = 50
+    /// Two people saying the same thing in one channel this close together is a jinx.
+    static let jinxWindow: TimeInterval = 10
 
     private static let customEmojiPattern = /<a?:\w+:\d+>/
     private static let gifHosts = ["tenor.com/", "giphy.com/"]
@@ -99,6 +102,7 @@ nonisolated enum RecapStats {
             tally.mentionsGiven += message.mentionedUserIDs.count
             tally.reactionsReceived += message.reactions.reduce(0) { $0 + $1.count }
             if message.replyToAuthorID != nil { tally.repliesSent += 1 }
+            if message.replyToAuthorID == message.authorID { tally.selfReplies += 1 }
             if message.isEdited { tally.edits += 1 }
             if message.isPinned { tally.pins += 1 }
             if content.contains("http://") || content.contains("https://") { tally.links += 1 }
@@ -109,6 +113,11 @@ nonisolated enum RecapStats {
             if content.contains("!") { tally.exclamations += 1 }
             if wordCount == 1 { tally.oneWord += 1 }
             if Haiku.lines(in: content) != nil { tally.haikus += 1 }
+            if Wordplay.isPangram(content) { tally.pangrams += 1 }
+            if Wordplay.isPalindrome(content) { tally.palindromes += 1 }
+            if Wordplay.isKeyboardSmash(content) { tally.keyboardSmashes += 1 }
+            if Wordplay.isNice(content) { tally.nice += 1 }
+            if hour % 12 == 11 && calendar.component(.minute, from: message.timestamp) == 11 { tally.wishes += 1 }
             if content.contains(laughPattern) { tally.laughs += 1 }
             let letters = content.filter(\.isLetter)
             if letters.count >= 5 && letters == letters.uppercased() && letters != letters.lowercased() { tally.allCaps += 1 }
@@ -189,6 +198,12 @@ nonisolated enum RecapStats {
             ("streak", "Longest daily streak", "Most days in a row with at least one message.", .activity, \.longestStreak),
             ("channelsPosted", "Channels posted in", "Different channels and threads they posted in.", .activity, \.channelCount),
             ("haikus", "Accidental haikus", "Messages that happen to be 5-7-5 haikus.", .style, \.haikus),
+            ("pangrams", "Accidental pangrams", "Messages that use every letter from A to Z.", .style, \.pangrams),
+            ("palindromes", "Accidental palindromes", "Messages of 3+ words whose letters read the same backward.", .style, \.palindromes),
+            ("keyboardSmashes", "Keyboard smashes", "Messages that are pure home-row gibberish, like asdfjkl.", .style, \.keyboardSmashes),
+            ("nice", "Nice.", "Messages with a 69 or 420 in them.", .style, \.nice),
+            ("wishes", "11:11 wishes", "Messages sent at exactly 11:11, AM or PM.", .timing, \.wishes),
+            ("selfReplies", "Self-replies", "Replies to their own messages.", .activity, \.selfReplies),
         ]
         var boards = specs.map { spec in
             userBoard(spec.id, spec.title, spec.blurb, spec.category) { Double($0[keyPath: spec.value]) }
@@ -216,6 +231,8 @@ nonisolated enum RecapStats {
 
         boards.append(Leaderboard(id: "duos", title: "Duos", blurb: "Pairs who reply to and @ each other the most.",
                                   category: .pairs, entries: sorted(duoEntries(archive, name: name))))
+        boards.append(Leaderboard(id: "jinxes", title: "Jinxes", blurb: "Pairs who sent the same message within 10 seconds of each other.",
+                                  category: .pairs, entries: sorted(jinxEntries(archive, name: name))))
 
         let channelNames = Dictionary(archive.channels.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         boards.append(Leaderboard(
@@ -363,19 +380,48 @@ nonisolated enum RecapStats {
     /// Replies and @mentions between two people, counted once per message.
     private static func duoEntries(_ archive: ServerArchive, name: (String) -> String) -> [Leaderboard.Entry] {
         func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
-        var pairs: [String: (first: String, second: String, count: Int)] = [:]
+        var pairs: [String: Int] = [:]
         for message in archive.messages where isHuman(message.authorID) {
             let partners = Set(message.mentionedUserIDs + [message.replyToAuthorID].compactMap { $0 })
             for partner in partners where partner != message.authorID && isHuman(partner) {
-                let ids = [message.authorID, partner].sorted()
-                let key = ids.joined(separator: "|")
-                pairs[key, default: (ids[0], ids[1], 0)].count += 1
+                pairs[pairKey(message.authorID, partner), default: 0] += 1
             }
         }
-        return pairs.map { key, pair in
-            let names = [name(pair.first), name(pair.second)].sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            return Leaderboard.Entry(id: key, label: names.joined(separator: " & "), value: Double(pair.count),
-                                     people: [pair.first, pair.second])
+        return pairEntries(pairs, name: name)
+    }
+
+    /// Two people sending the same text in one channel within `jinxWindow`. Each message jinxes at most once,
+    /// with the closest earlier match by someone else, so a pile-on of "lol" doesn't count every pair.
+    private static func jinxEntries(_ archive: ServerArchive, name: (String) -> String) -> [Leaderboard.Entry] {
+        let said = archive.messages.compactMap { message -> (message: ArchivedMessage, text: String)? in
+            guard archive.users[message.authorID]?.isBot != true, let text = Wordplay.jinxText(message.content) else { return nil }
+            return (message, text)
+        }
+        var pairs: [String: Int] = [:]
+        for channelSaid in Dictionary(grouping: said, by: \.message.channelID).values {
+            let ordered = channelSaid.sorted { ($0.message.timestamp, $0.message.id) < ($1.message.timestamp, $1.message.id) }
+            for (index, current) in ordered.enumerated() {
+                let earlier = ordered[..<index].reversed()
+                    .prefix { current.message.timestamp.timeIntervalSince($0.message.timestamp) <= jinxWindow }
+                guard let match = earlier.first(where: { $0.text == current.text && $0.message.authorID != current.message.authorID })
+                else { continue }
+                pairs[pairKey(match.message.authorID, current.message.authorID), default: 0] += 1
+            }
+        }
+        return pairEntries(pairs, name: name)
+    }
+
+    /// The same key whichever way round the two people come.
+    private static func pairKey(_ one: String, _ other: String) -> String {
+        [one, other].sorted().joined(separator: "|")
+    }
+
+    /// One row per pair, labeled "Alice & Bob" in alphabetical order, about both people.
+    private static func pairEntries(_ counts: [String: Int], name: (String) -> String) -> [Leaderboard.Entry] {
+        counts.map { key, count in
+            let ids = key.split(separator: "|").map(String.init)
+            let names = ids.map(name).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            return Leaderboard.Entry(id: key, label: names.joined(separator: " & "), value: Double(count), people: ids)
         }
     }
 

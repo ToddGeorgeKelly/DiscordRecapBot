@@ -9,9 +9,9 @@ struct AwardTests {
                     entries: values.map { Leaderboard.Entry(id: $0.0, label: $0.0, value: $0.1) })
     }
 
-    @Test func thereAreThirtyOneAwardsWithUniqueKeys() {
-        #expect(Award.all.count == 31)
-        #expect(Set(Award.all.map(\.id)).count == 31)
+    @Test func thereAreThirtyEightAwardsWithUniqueKeys() {
+        #expect(Award.all.count == 38)
+        #expect(Set(Award.all.map(\.id)).count == 38)
     }
 
     @Test func everyAwardPointsAtALeaderboardThatExists() {

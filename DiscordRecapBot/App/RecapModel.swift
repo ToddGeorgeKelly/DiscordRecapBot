@@ -354,6 +354,8 @@ final class RecapModel {
     func startShow(guildID: String) {
         guard let results = results[guildID] else { return }
         shows[guildID] = ShowSession(show: results.makeShow(hostID: showHostID(guildID: guildID) ?? ""), haikus: results.haikus)
+        slidePosters[guildID]?.stop()
+        slidePosters[guildID] = nil
         syncVotePoller(guildID: guildID)
     }
 
@@ -371,9 +373,64 @@ final class RecapModel {
             }
             return
         }
+        let before = session
         change(&session)
         shows[guildID] = session
         syncVotePoller(guildID: guildID)
+        queueSlides(Slide.changes(from: before, to: session), session: session, guildID: guildID)
+    }
+
+    // MARK: Posting slides
+
+    /// Posting setting picks made this session, by guild ID. Anything else is read from disk.
+    private var postingPolicies: [String: PostingPolicy] = [:]
+    /// Each running show's slide poster, made when its first slide goes up.
+    private(set) var slidePosters: [String: SlidePoster] = [:]
+
+    /// Whether stage slides are posted to the show channel: ask each time (the default), always, or never.
+    func postingPolicy(guildID: String) -> PostingPolicy {
+        postingPolicies[guildID] ?? store.postingPolicy(guildID: guildID)
+    }
+
+    /// Saves the posting setting. Always posts any slides waiting on the host; Never drops them.
+    func setPostingPolicy(_ policy: PostingPolicy, guildID: String) {
+        postingPolicies[guildID] = policy
+        do {
+            try store.savePostingPolicy(policy, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the posting setting: \(error.localizedDescription)"
+        }
+        slidePosters[guildID]?.apply(policy)
+    }
+
+    /// The host's answer to "Post this slide?". Always post and Never post change the setting too.
+    func decideSlidePost(_ decision: SlideQueue.Decision, guildID: String) {
+        guard let policy = slidePosters[guildID]?.decide(decision) else { return }
+        setPostingPolicy(policy, guildID: guildID)
+    }
+
+    /// Hands slides that just went up on stage to the poster. Nothing is posted (or asked) without a show channel and a token.
+    private func queueSlides(_ slides: [Slide], session: ShowSession, guildID: String) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !slides.isEmpty, let channelID = showChannelID(guildID: guildID), !token.isEmpty else { return }
+        let poster = slidePosters[guildID] ?? makeSlidePoster(guildID: guildID, token: token)
+        slidePosters[guildID] = poster
+        for slide in slides {
+            poster.add(slide, session: session, channelID: channelID, channelName: channelName(channelID, guildID: guildID),
+                       policy: postingPolicy(guildID: guildID))
+        }
+    }
+
+    private func makeSlidePoster(guildID: String, token: String) -> SlidePoster {
+        let client = DiscordClient(token: token)
+        return SlidePoster(render: { [weak self] post in
+            guard let self else { return nil }
+            let archive = results[guildID]?.archive
+            return await SlideRenderer.png(of: post.session, serverName: archive?.guildName ?? "Server",
+                                           avatars: StageAvatars(guildID: guildID, users: archive?.users ?? [:], cache: .standard))
+        }, upload: { channelID, png, filename, content in
+            try await client.postImage(channelID: channelID, png: png, filename: filename, content: content)
+        })
     }
 
     // MARK: Reading votes from chat

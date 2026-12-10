@@ -21,7 +21,7 @@ nonisolated enum DiscordError: Error, Equatable, LocalizedError {
     }
 }
 
-/// A small read-only Discord REST client that waits out rate limits instead of failing.
+/// A small Discord REST client that waits out rate limits instead of failing. It reads, and posts slide images.
 nonisolated final class DiscordClient: Sendable {
     private let token: String
     private let transport: HTTPTransport
@@ -135,17 +135,66 @@ nonisolated final class DiscordClient: Sendable {
         }
     }
 
+    /// Posts a PNG to a channel as an attachment, with `content` as the message text. Returns the new message's ID.
+    @discardableResult
+    func postImage(channelID: String, png: Data, filename: String, content: String) async throws -> String {
+        let path = "channels/\(channelID)/messages"
+        let payload: [String: Any] = [
+            "content": content,
+            "attachments": [["id": 0, "filename": filename]],
+            // Names in the text are plain text; never ping anyone.
+            "allowed_mentions": ["parse": [String]()],
+        ]
+        let boundary = "DiscordRecapBot-\(UUID().uuidString)"
+        var body = Data()
+        func line(_ text: String) { body.append(Data((text + "\r\n").utf8)) }
+        line("--\(boundary)")
+        line("Content-Disposition: form-data; name=\"payload_json\"")
+        line("Content-Type: application/json")
+        line("")
+        body.append(try JSONSerialization.data(withJSONObject: payload))
+        line("")
+        line("--\(boundary)")
+        line("Content-Disposition: form-data; name=\"files[0]\"; filename=\"\(filename)\"")
+        line("Content-Type: image/png")
+        line("")
+        body.append(png)
+        line("")
+        line("--\(boundary)--")
+
+        var request = request(path)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let message: PostedMessage = try await send(request, path: path)
+        return message.id
+    }
+
+    private struct PostedMessage: Decodable {
+        var id: String
+    }
+
     // MARK: Plumbing
 
     /// `path` must already be percent-encoded.
     private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try await send(request(path, query: query), path: path)
+    }
+
+    /// A signed request to the API. `path` must already be percent-encoded.
+    private func request(_ path: String, query: [URLQueryItem] = []) -> URLRequest {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         components.percentEncodedPath = "/api/v10/" + path
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!)
         request.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("DiscordBot (https://github.com, 1.0) DiscordRecapBot", forHTTPHeaderField: "User-Agent")
+        return request
+    }
 
+    /// Sends `request`, waiting out rate limits and retrying brief outages, and decodes the reply.
+    /// `path` names the route in the request stats.
+    private func send<T: Decodable>(_ request: URLRequest, path: String) async throws -> T {
         var transientFailures = 0
         while true {
             let data: Data

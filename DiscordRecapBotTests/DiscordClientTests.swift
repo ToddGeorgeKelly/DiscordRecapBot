@@ -128,4 +128,82 @@ struct DiscordClientTests {
         #expect(message.content == "<@u2>")
         #expect(message.timestamp == "2026-01-01T00:00:00+00:00")
     }
+    // MARK: Posting images
+
+    /// The parts of a multipart/form-data body, split on the boundary from the request's Content-Type.
+    func parts(of request: URLRequest) throws -> [(headers: String, body: Data)] {
+        let type = try #require(request.value(forHTTPHeaderField: "Content-Type"))
+        #expect(type.hasPrefix("multipart/form-data; boundary="))
+        let boundary = String(type.dropFirst("multipart/form-data; boundary=".count))
+        let body = try #require(request.httpBody)
+        let delimiter = Data("--\(boundary)".utf8)
+        #expect(body.suffix(delimiter.count + 4) == delimiter + Data("--\r\n".utf8))
+        var parts: [(String, Data)] = []
+        var chunks: [Data] = []
+        var rest = body[...]
+        while let range = rest.firstRange(of: delimiter) {
+            chunks.append(Data(rest[..<range.lowerBound]))
+            rest = rest[range.upperBound...]
+        }
+        for chunk in chunks.dropFirst() {
+            // Each part: CRLF, headers, blank line, body, CRLF.
+            let separator = Data("\r\n\r\n".utf8)
+            let split = try #require(chunk.firstRange(of: separator))
+            let headers = String(decoding: chunk[chunk.startIndex..<split.lowerBound], as: UTF8.self)
+            parts.append((headers, Data(chunk[split.upperBound...].dropLast(2))))
+        }
+        return parts
+    }
+
+    @Test func postsAnImageAsMultipartWithPayloadJSON() async throws {
+        let transport = FakeTransport { _, _ in .init(body: messageJSON(id: "99", channel: "c7")) }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF])
+
+        let id = try await client.postImage(channelID: "c7", png: png, filename: "yapper-winner.png", content: "🗣️ **Yapper** goes to Alice!")
+
+        #expect(id == "99")
+        let request = try #require(transport.requests.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/api/v10/channels/c7/messages")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bot abc")
+        let parts = try parts(of: request)
+        #expect(parts.count == 2)
+        #expect(parts[0].headers.contains("Content-Disposition: form-data; name=\"payload_json\""))
+        #expect(parts[0].headers.contains("Content-Type: application/json"))
+        let payload = try #require(try JSONSerialization.jsonObject(with: parts[0].body) as? [String: Any])
+        #expect(payload["content"] as? String == "🗣️ **Yapper** goes to Alice!")
+        let attachments = try #require(payload["attachments"] as? [[String: Any]])
+        #expect(attachments.count == 1)
+        #expect(attachments.first?["id"] as? Int == 0)
+        #expect(attachments.first?["filename"] as? String == "yapper-winner.png")
+        // Names in the text never ping anyone.
+        #expect((payload["allowed_mentions"] as? [String: Any])?["parse"] as? [String] == [])
+        #expect(parts[1].headers.contains("Content-Disposition: form-data; name=\"files[0]\"; filename=\"yapper-winner.png\""))
+        #expect(parts[1].headers.contains("Content-Type: image/png"))
+        #expect(parts[1].body == png)
+    }
+
+    @Test func postingAnImageWaitsOutRateLimits() async throws {
+        let transport = FakeTransport { _, hits in
+            hits == 0 ? .init(status: 429, body: ["retry_after": 1.5, "message": "slow down"]) : .init(body: messageJSON(id: "5"))
+        }
+        let sleeper = SleepRecorder()
+        let client = DiscordClient(token: "abc", transport: transport, sleep: sleeper.sleep)
+
+        _ = try await client.postImage(channelID: "c1", png: Data([1]), filename: "a.png", content: "")
+
+        #expect(sleeper.durations == [1.5])
+        #expect(transport.requests.count == 2)
+        #expect(transport.requests[1].httpBody == transport.requests[0].httpBody)
+    }
+
+    @Test func postingWithoutPermissionThrowsHTTPError() async {
+        let transport = FakeTransport { _, _ in .init(status: 403, body: ["message": "Missing Permissions", "code": 50013]) }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+
+        await #expect(throws: DiscordError.http(status: 403, message: "Missing Permissions")) {
+            _ = try await client.postImage(channelID: "c1", png: Data([1]), filename: "a.png", content: "")
+        }
+    }
 }

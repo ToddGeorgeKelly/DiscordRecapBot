@@ -42,6 +42,10 @@ struct AwardShowHostView: View {
 
     private func running(_ session: ShowSession) -> some View {
         Form {
+            if let poster = model.slidePosters[guildID], let post = poster.prompt {
+                slidePrompt(post, waiting: poster.queue.waiting.count - 1)
+            }
+
             Section {
                 LabeledContent("On stage", value: session.status)
                 HStack {
@@ -55,6 +59,8 @@ struct AwardShowHostView: View {
                 hostPicker
                 channelPicker
                 chatVotesStatus
+                postingPicker
+                slidePostsStatus
             } footer: {
                 Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
             }
@@ -146,6 +152,56 @@ struct AwardShowHostView: View {
                     .foregroundStyle(.secondary)
             } else {
                 Text("Pick a show channel to read votes from chat").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Asks before a slide goes to the show channel. Only ever on the host page, never on the streamed stage.
+    private func slidePrompt(_ post: SlidePost, waiting: Int) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(post.prompt, systemImage: "photo.badge.arrow.down")
+                    .font(.headline)
+                HStack {
+                    Button("Post") { model.decideSlidePost(.post, guildID: guildID) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Skip") { model.decideSlidePost(.skip, guildID: guildID) }
+                    Spacer()
+                    Button("Always Post") { model.decideSlidePost(.alwaysPost, guildID: guildID) }
+                    Button("Never Post") { model.decideSlidePost(.neverPost, guildID: guildID) }
+                }
+                if waiting > 0 {
+                    Text("\(waiting) more \(waiting == 1 ? "slide" : "slides") waiting after this one")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } footer: {
+            Text("Always Post and Never Post change the setting below; switch it back to Ask each time there.")
+        }
+    }
+
+    private var postingPicker: some View {
+        Picker("Post slides to chat", selection: Binding(get: { model.postingPolicy(guildID: guildID) },
+                                                         set: { model.setPostingPolicy($0, guildID: guildID) })) {
+            ForEach(PostingPolicy.allCases, id: \.self) { policy in
+                Text(policy.title).tag(policy)
+            }
+        }
+    }
+
+    @ViewBuilder private var slidePostsStatus: some View {
+        LabeledContent("Slide posts") {
+            if let status = model.slidePosters[guildID]?.status {
+                Text(status.text)
+                    .foregroundStyle(status.isProblem ? .red : .secondary)
+            } else if let channelID = model.showChannelID(guildID: guildID) {
+                Text(model.token.isEmpty ? "Connect with the bot token to post slides"
+                     : model.postingPolicy(guildID: guildID) == .never ? "Off"
+                     : "Slides go to #\(model.channelName(channelID, guildID: guildID)) (needs Send Messages + Attach Files)")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Pick a show channel to post slides").foregroundStyle(.secondary)
             }
         }
     }

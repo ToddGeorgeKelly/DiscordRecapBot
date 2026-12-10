@@ -218,6 +218,7 @@ private struct StageAward: View {
     let show: AwardShow
     let update: (_ change: (inout ShowSession) -> Void) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stageIsSnapshot) private var isSnapshot
     /// How far the reveal has played. An award that's already revealed when it comes on screen starts fully shown.
     @State private var phase: RevealPhase
     /// Bumped on each reveal (and each reset) so the reveal sequence restarts or cancels.
@@ -258,6 +259,7 @@ private struct StageAward: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(.white.opacity(0.5))
+                    .opacity(isSnapshot ? 0 : 1)
                 Spacer()
             }
         }
@@ -460,9 +462,12 @@ struct StageAvatars {
 
 extension EnvironmentValues {
     @Entry var stageAvatars = StageAvatars()
+    /// True when the stage is drawn once as a still image to post, not shown live: no controls, and avatars
+    /// are read straight from the cache since there's no time to load them.
+    @Entry var stageIsSnapshot = false
 }
 
-/// A person's avatar, loaded from the cache in the background. Initials on a steady color show until it loads,
+/// A person's avatar, loaded from the cache in the background (or right away in a snapshot). Initials on a steady color show until it loads,
 /// and stay when there's no avatar, no saved profile (archives from before avatars need a rescan), or the download fails.
 private struct AvatarCircle: View {
     /// Nil for a pair, which always shows initials.
@@ -471,6 +476,7 @@ private struct AvatarCircle: View {
     let colorID: String
     let size: CGFloat
     @Environment(\.stageAvatars) private var avatars
+    @Environment(\.stageIsSnapshot) private var isSnapshot
     @State private var image: NSImage?
 
     var body: some View {
@@ -479,7 +485,7 @@ private struct AvatarCircle: View {
             .frame(width: size, height: size)
             .background(StagePerson.color(for: colorID).gradient, in: .circle)
             .overlay {
-                if let image {
+                if let image = image ?? (isSnapshot ? avatars.cachedImage(userID: userID) : nil) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()

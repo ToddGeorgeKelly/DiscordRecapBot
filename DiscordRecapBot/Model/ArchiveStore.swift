@@ -163,6 +163,20 @@ nonisolated struct ArchiveStore: Sendable {
         try saveID(channelID, at: showChannelURL(guildID: guildID))
     }
 
+    private func postingPolicyURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-post-slides.txt")
+    }
+
+    /// Whether the bot posts stage slides to the show channel. Ask each time unless the host chose otherwise.
+    func postingPolicy(guildID: String) -> PostingPolicy {
+        readID(at: postingPolicyURL(guildID: guildID)).flatMap(PostingPolicy.init(rawValue:)) ?? .ask
+    }
+
+    /// Ask each time, the default, deletes the file.
+    func savePostingPolicy(_ policy: PostingPolicy, guildID: String) throws {
+        try saveID(policy == .ask ? nil : policy.rawValue, at: postingPolicyURL(guildID: guildID))
+    }
+
     /// A single ID saved in its own text file. Nil when the file is missing or blank.
     private func readID(at file: URL) -> String? {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }

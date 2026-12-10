@@ -1,0 +1,194 @@
+import Foundation
+
+/// Whether the bot posts each stage slide to the show channel. Saved per server.
+nonisolated enum PostingPolicy: String, CaseIterable, Sendable {
+    case ask, always, never
+
+    var title: String {
+        switch self {
+        case .ask: "Ask each time"
+        case .always: "Always post"
+        case .never: "Never post"
+        }
+    }
+}
+
+/// A stage moment worth posting to the show channel as an image.
+nonisolated enum Slide: Hashable, Sendable {
+    /// An award opens for predictions.
+    case awardOpened(String)
+    /// An award's winner, runners-up, and who called it.
+    case awardRevealed(String)
+    /// A finale haiku, by its ID.
+    case haiku(String)
+    /// The closing prediction scoreboard.
+    case scoreboard
+
+    /// The slides a change to the show put on stage, in order.
+    static func changes(from before: ShowSession, to after: ShowSession) -> [Slide] {
+        var slides: [Slide] = []
+        if let awardID = before.show.predicting, after.show.tile(awardID)?.state == .revealed {
+            slides.append(.awardRevealed(awardID))
+        }
+        if let awardID = after.show.predicting, before.show.predicting != awardID {
+            slides.append(.awardOpened(awardID))
+        }
+        if after.screen != before.screen {
+            if let haiku = after.currentHaiku {
+                slides.append(.haiku(haiku.id))
+            } else if after.screen == .scoreboard {
+                slides.append(.scoreboard)
+            }
+        }
+        return slides
+    }
+
+    /// The award this slide belongs to, if any.
+    var awardID: String? {
+        switch self {
+        case .awardOpened(let id), .awardRevealed(let id): id
+        case .haiku, .scoreboard: nil
+        }
+    }
+
+    /// How long to let the live stage finish animating before drawing this slide, so the render doesn't stutter it.
+    /// A reveal plays a drumroll, the winners, the runners-up, and confetti.
+    var settle: Duration {
+        switch self {
+        case .awardRevealed: .seconds(8)
+        case .awardOpened, .haiku, .scoreboard: .seconds(1)
+        }
+    }
+}
+
+/// One slide on its way to the show channel, with the show as it stood when the slide went up.
+nonisolated struct SlidePost: Identifiable, Sendable {
+    let id: Int
+    let slide: Slide
+    /// The show at the moment the slide went up; this is what gets drawn.
+    let session: ShowSession
+    let channelID: String
+    let channelName: String
+
+    private var tile: AwardShow.Tile? { slide.awardID.flatMap(session.show.tile) }
+    private var haiku: Haiku.Found? {
+        guard case .haiku(let id) = slide else { return nil }
+        return session.haikus.first { $0.id == id }
+    }
+
+    /// The slide in a sentence: "the “Yapper” winner slide".
+    var title: String {
+        switch slide {
+        case .awardOpened: "the “\(tile?.award.name ?? "award")” announcement slide"
+        case .awardRevealed: "the “\(tile?.award.name ?? "award")” winner slide"
+        case .haiku: "\(haiku?.author ?? "A")’s haiku slide"
+        case .scoreboard: "the final scoreboard slide"
+        }
+    }
+
+    /// The host's question in Ask each time mode.
+    var prompt: String { "Post \(title) to #\(channelName)?" }
+
+    var filename: String {
+        switch slide {
+        case .awardOpened(let id): "\(id)-announcement.png"
+        case .awardRevealed(let id): "\(id)-winner.png"
+        case .haiku(let id): "haiku-\(id).png"
+        case .scoreboard: "scoreboard.png"
+        }
+    }
+
+    /// The message text posted with the image.
+    var content: String {
+        switch slide {
+        case .awardOpened:
+            guard let tile else { return "" }
+            return "\(tile.award.emoji) **\(tile.award.name)** — \(tile.award.goesTo). Who's taking it home? Post your prediction!"
+        case .awardRevealed:
+            guard let tile else { return "" }
+            let winners = tile.winners.map(\.label).formatted(.list(type: .and))
+            return "\(tile.award.emoji) **\(tile.award.name)** goes to **\(winners)**!\n\(tile.guessersLine)"
+        case .haiku:
+            guard let haiku else { return "" }
+            return "🌸 An accidental haiku by **\(haiku.author)**"
+        case .scoreboard:
+            return "🔮 **Prediction Scoreboard**"
+        }
+    }
+}
+
+/// The slides waiting on the host (in Ask each time mode) and the ones cleared to post, in the order they went up.
+/// Each slide is offered once; running an award again makes its slides new, and a new reveal makes the scoreboard new.
+nonisolated struct SlideQueue: Sendable {
+    enum Decision: Sendable {
+        case post, skip, alwaysPost, neverPost
+    }
+
+    /// Posts waiting for the host to say yes or no, oldest first.
+    private(set) var waiting: [SlidePost] = []
+    /// Posts cleared to go, oldest first.
+    private(set) var ready: [SlidePost] = []
+    /// Slides already offered, so they aren't offered twice.
+    private var offered: Set<Slide> = []
+    private var nextID = 0
+
+    /// The post the host is being asked about.
+    var prompt: SlidePost? { waiting.first }
+
+    /// A slide just went up on stage. The setting decides whether it's dropped, posted, or asked about.
+    mutating func add(_ slide: Slide, session: ShowSession, channelID: String, channelName: String, policy: PostingPolicy) {
+        switch slide {
+        case .awardOpened(let id) where offered.contains(.awardRevealed(id)):
+            // Run again after its reveal: a fresh round.
+            offered.subtract([.awardOpened(id), .awardRevealed(id)])
+        case .awardRevealed(let id):
+            // An announcement nobody answered is pointless now, and the scoreboard has changed.
+            waiting.removeAll { $0.slide == .awardOpened(id) }
+            offered.remove(.scoreboard)
+        default: break
+        }
+        guard offered.insert(slide).inserted else { return }
+        let post = SlidePost(id: nextID, slide: slide, session: session, channelID: channelID, channelName: channelName)
+        nextID += 1
+        switch policy {
+        case .ask: waiting.append(post)
+        case .always: ready.append(post)
+        case .never: break
+        }
+    }
+
+    /// The host's answer to the prompt. Returns the new setting when they chose Always or Never post.
+    @discardableResult
+    mutating func decide(_ decision: Decision) -> PostingPolicy? {
+        guard !waiting.isEmpty else { return nil }
+        switch decision {
+        case .post:
+            ready.append(waiting.removeFirst())
+            return nil
+        case .skip:
+            waiting.removeFirst()
+            return nil
+        case .alwaysPost:
+            apply(.always)
+            return .always
+        case .neverPost:
+            apply(.never)
+            return .never
+        }
+    }
+
+    /// The setting changed: Always posts everything waiting, Never drops it, Ask leaves it waiting.
+    mutating func apply(_ policy: PostingPolicy) {
+        switch policy {
+        case .ask: return
+        case .always: ready += waiting
+        case .never: break
+        }
+        waiting = []
+    }
+
+    /// The next post to send, oldest first.
+    mutating func takeReady() -> SlidePost? {
+        ready.isEmpty ? nil : ready.removeFirst()
+    }
+}

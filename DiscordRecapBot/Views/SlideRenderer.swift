@@ -1,0 +1,36 @@
+import SwiftUI
+
+/// Draws a stage slide as a 1920×1080 PNG to post in the show channel: the stage as it stands in `session`,
+/// fully settled (no drumroll, confetti, or controls), with cached avatars and initials for the rest.
+enum SlideRenderer {
+    static func png(of session: ShowSession, serverName: String, avatars: StageAvatars) async -> Data? {
+        let renderer = ImageRenderer(content: StageContent(session: session, serverName: serverName)
+            .frame(width: StageView.size.width, height: StageView.size.height)
+            .environment(\.stageAvatars, avatars)
+            .environment(\.stageIsSnapshot, true))
+        renderer.proposedSize = ProposedViewSize(StageView.size)
+        renderer.scale = 1
+        guard let image = renderer.cgImage else { return nil }
+        return await encode(SendableImage(image: image))
+    }
+
+    /// CGImages are immutable, so handing one to another thread is safe.
+    private struct SendableImage: @unchecked Sendable {
+        let image: CGImage
+    }
+
+    /// PNG encoding is the slow part, so it runs off the main thread.
+    @concurrent private static func encode(_ image: SendableImage) async -> Data? {
+        NSBitmapImageRep(cgImage: image.image).representation(using: .png, properties: [:])
+    }
+}
+
+extension StageAvatars {
+    /// A person's avatar if it's already in the cache, read from disk right now. Nil when there's no cache,
+    /// no saved profile, or it was never downloaded.
+    func cachedImage(userID: String?) -> NSImage? {
+        guard let userID, let user = users[userID], let file = cache?.fileURL(for: user),
+              let data = try? Data(contentsOf: file) else { return nil }
+        return NSImage(data: data)
+    }
+}

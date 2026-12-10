@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// One saved server's archive plus everything computed from it, minus omitted people.
-struct ServerResults {
+/// Building one runs every leaderboard, which takes seconds on a big server, so it's built off the main actor.
+nonisolated struct ServerResults: Sendable {
     let archive: ServerArchive
     private let allBoards: [Leaderboard]
     private let allHaikus: [Haiku.Found]
@@ -48,6 +49,36 @@ struct ServerResults {
         allAfterHoursBoards = RecapStats.afterHoursBoards(for: archive, nsfwChannels: nsfwChannelIDs, timeZone: .current)
         setOmitted(omitted)
     }
+
+    /// Reads a saved server and builds its results with its saved settings. nil when it has no archive.
+    @concurrent static func load(guildID: String, from store: ArchiveStore) async throws -> ServerResults? {
+        guard let archive = try store.load(guildID: guildID) else { return nil }
+        return ServerResults(archive: archive, settingsFrom: store)
+    }
+
+    /// Builds results for an archive already in hand, e.g. one a scan just finished, with its saved settings.
+    @concurrent static func build(_ archive: ServerArchive, store: ArchiveStore) async -> ServerResults {
+        ServerResults(archive: archive, settingsFrom: store)
+    }
+
+    private init(archive: ServerArchive, settingsFrom store: ArchiveStore) {
+        self.init(archive: archive, omitted: store.omitted(guildID: archive.guildID),
+                  omitsFormerMembers: store.omitsFormerMembers(guildID: archive.guildID),
+                  nsfwOverride: store.nsfwOverride(guildID: archive.guildID))
+    }
+
+    /// Reapplies any settings the host saved while these results were being built. Doesn't recompute the main leaderboards.
+    func catchingUp(with store: ArchiveStore) -> ServerResults {
+        var results = self
+        let guildID = archive.guildID
+        let omitsFormerMembers = store.omitsFormerMembers(guildID: guildID)
+        if results.omitsFormerMembers != omitsFormerMembers { results.setOmitsFormerMembers(omitsFormerMembers) }
+        let omitted = store.omitted(guildID: guildID)
+        if results.omitted != omitted { results.setOmitted(omitted) }
+        let nsfwOverride = store.nsfwOverride(guildID: guildID)
+        if results.nsfwOverride != nsfwOverride { results.setNSFWChannels(nsfwOverride) }
+        return results
+    }
 }
 
 /// App state: connection, saved servers and their computed leaderboards, and scan progress.
@@ -70,6 +101,8 @@ final class RecapModel {
     var errorMessage: String?
 
     private var scanTask: Task<Void, Never>?
+    /// Servers whose results are being built in the background.
+    private var loads = LoadTracker()
     private let store = ArchiveStore.standard
 
     var isScanning: Bool { scanTask != nil }
@@ -87,6 +120,8 @@ final class RecapModel {
     }
 
     func isExpanded(_ guildID: String) -> Bool { expandedGuildIDs.contains(guildID) }
+    /// Whether this server's results are still being crunched.
+    func isLoading(_ guildID: String) -> Bool { loads.isLoading(guildID) }
 
     /// Expanding a server's section loads its archive from disk the first time.
     func setExpanded(_ expanded: Bool, guildID: String) {
@@ -199,6 +234,7 @@ final class RecapModel {
     func startOver() {
         guard let id = selectedGuildID else { return }
         try? store.delete(guildID: id)
+        loads.cancel(id)
         results[id] = nil
         expandedGuildIDs.remove(id)
         savedServers = store.savedServers()
@@ -211,9 +247,15 @@ final class RecapModel {
     private func finishScan(_ archive: ServerArchive, error: Error?) {
         scanTask = nil
         progress = nil
-        results[archive.guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: archive.guildID),
-                                                     omitsFormerMembers: store.omitsFormerMembers(guildID: archive.guildID),
-                                                     nsfwOverride: store.nsfwOverride(guildID: archive.guildID))
+        // Replaces any load still running, which would have older messages.
+        if let ticket = loads.start(archive.guildID, replacing: true) {
+            let store = store
+            Task {
+                let built = await ServerResults.build(archive, store: store)
+                guard loads.finish(ticket, guildID: archive.guildID) else { return }
+                results[archive.guildID] = built.catchingUp(with: store)
+            }
+        }
         savedServers = store.savedServers()
         expandedGuildIDs.insert(archive.guildID)
         if let error, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
@@ -221,16 +263,19 @@ final class RecapModel {
         }
     }
 
+    /// Reads and crunches a server's archive in the background, unless it's loaded or already loading.
     private func loadResults(guildID: String) {
-        guard results[guildID] == nil else { return }
-        do {
-            if let archive = try store.load(guildID: guildID) {
-                results[guildID] = ServerResults(archive: archive, omitted: store.omitted(guildID: guildID),
-                                                omitsFormerMembers: store.omitsFormerMembers(guildID: guildID),
-                                                nsfwOverride: store.nsfwOverride(guildID: guildID))
+        guard results[guildID] == nil, let ticket = loads.start(guildID) else { return }
+        let store = store
+        Task {
+            do {
+                let loaded = try await ServerResults.load(guildID: guildID, from: store)
+                guard loads.finish(ticket, guildID: guildID) else { return }
+                results[guildID] = loaded?.catchingUp(with: store)
+            } catch {
+                guard loads.finish(ticket, guildID: guildID) else { return }
+                errorMessage = "Couldn't read the saved scan: \(error.localizedDescription)"
             }
-        } catch {
-            errorMessage = "Couldn't read the saved scan: \(error.localizedDescription)"
         }
     }
 }

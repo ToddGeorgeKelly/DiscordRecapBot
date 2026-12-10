@@ -59,9 +59,17 @@ struct SidebarView: View {
                 Section(server.guildName, isExpanded: Binding(
                     get: { model.isExpanded(server.guildID) },
                     set: { model.setExpanded($0, guildID: server.guildID) })) {
+                    if model.isLoading(server.guildID) {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Crunching the numbers…")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     if let results = model.results[server.guildID] {
                         serverRows(results, guildID: server.guildID)
-                    } else {
+                    } else if !model.isLoading(server.guildID) {
                         Text("Couldn't load this server's saved scan.")
                             .foregroundStyle(.secondary)
                     }

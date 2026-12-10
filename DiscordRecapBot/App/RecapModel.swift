@@ -1,18 +1,34 @@
 import Foundation
 import Observation
 
-/// App state: connection, the selected server's archive, scan progress, and computed leaderboards.
+/// One saved server's archive plus everything computed from it.
+struct ServerResults {
+    var archive: ServerArchive
+    var boards: [Leaderboard]
+    var haikus: [Haiku.Found]
+
+    init(archive: ServerArchive) {
+        self.archive = archive
+        boards = RecapStats.leaderboards(for: archive, timeZone: .current)
+        haikus = RecapStats.haikus(for: archive)
+    }
+}
+
+/// App state: connection, saved servers and their computed leaderboards, and scan progress.
 @Observable
 final class RecapModel {
     var token: String = TokenStore.load() ?? ""
     var guilds: [DiscordGuild] = []
+    /// The connected server picked as the scan target.
     var selectedGuildID: String? {
-        didSet { loadSavedArchive() }
+        didSet { if let id = selectedGuildID { loadResults(guildID: id) } }
     }
     var includeReactors = true
-    private(set) var archive: ServerArchive?
-    private(set) var boards: [Leaderboard] = []
-    private(set) var haikus: [Haiku.Found] = []
+    /// Every server with an archive on disk, readable without connecting.
+    private(set) var savedServers: [ArchiveStore.SavedServer] = []
+    /// Loaded archives and leaderboards, keyed by guild ID. Filled when a server's sidebar section expands.
+    private(set) var results: [String: ServerResults] = [:]
+    private(set) var expandedGuildIDs: Set<String> = []
     private(set) var progress: ScanProgress?
     private(set) var isConnecting = false
     var errorMessage: String?
@@ -21,11 +37,30 @@ final class RecapModel {
     private let store = ArchiveStore.standard
 
     var isScanning: Bool { scanTask != nil }
+    /// The scan target's saved archive, if it has one.
+    var archive: ServerArchive? { selectedGuildID.flatMap { results[$0]?.archive } }
     var selectedGuild: DiscordGuild? { guilds.first { $0.id == selectedGuildID } }
 
     /// Calendar year 2026 in the Mac's time zone.
     let rangeStart = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1))!
     let rangeEnd = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
+
+    init() {
+        savedServers = store.savedServers()
+        if let first = savedServers.first { setExpanded(true, guildID: first.guildID) }
+    }
+
+    func isExpanded(_ guildID: String) -> Bool { expandedGuildIDs.contains(guildID) }
+
+    /// Expanding a server's section loads its archive from disk the first time.
+    func setExpanded(_ expanded: Bool, guildID: String) {
+        if expanded {
+            expandedGuildIDs.insert(guildID)
+            loadResults(guildID: guildID)
+        } else {
+            expandedGuildIDs.remove(guildID)
+        }
+    }
 
     func connect() async {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -94,9 +129,9 @@ final class RecapModel {
     func startOver() {
         guard let id = selectedGuildID else { return }
         try? store.delete(guildID: id)
-        archive = nil
-        boards = []
-        haikus = []
+        results[id] = nil
+        expandedGuildIDs.remove(id)
+        savedServers = store.savedServers()
     }
 
     private func show(_ progress: ScanProgress) {
@@ -106,23 +141,22 @@ final class RecapModel {
     private func finishScan(_ archive: ServerArchive, error: Error?) {
         scanTask = nil
         progress = nil
-        self.archive = archive
-        boards = RecapStats.leaderboards(for: archive, timeZone: .current)
-        haikus = RecapStats.haikus(for: archive)
+        results[archive.guildID] = ServerResults(archive: archive)
+        savedServers = store.savedServers()
+        expandedGuildIDs.insert(archive.guildID)
         if let error, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
             errorMessage = error.localizedDescription + " Progress was saved; press Resume Scan to continue."
         }
     }
 
-    private func loadSavedArchive() {
-        guard let id = selectedGuildID else { archive = nil; boards = []; haikus = []; return }
+    private func loadResults(guildID: String) {
+        guard results[guildID] == nil else { return }
         do {
-            archive = try store.load(guildID: id)
+            if let archive = try store.load(guildID: guildID) {
+                results[guildID] = ServerResults(archive: archive)
+            }
         } catch {
-            archive = nil
             errorMessage = "Couldn't read the saved scan: \(error.localizedDescription)"
         }
-        boards = archive.map { RecapStats.leaderboards(for: $0, timeZone: .current) } ?? []
-        haikus = archive.map { RecapStats.haikus(for: $0) } ?? []
     }
 }

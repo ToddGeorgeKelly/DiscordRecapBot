@@ -1,11 +1,16 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What's selected in the sidebar: an award, the haiku page, or one of the raw stat leaderboards.
-enum SidebarItem: Hashable {
-    case award(Award.ID)
-    case haikus
-    case board(Leaderboard.ID)
+/// What's selected in the sidebar: one saved server's award, haiku page, or raw stat leaderboard.
+struct SidebarItem: Hashable {
+    enum Page: Hashable {
+        case award(Award.ID)
+        case haikus
+        case board(Leaderboard.ID)
+    }
+
+    var guildID: String
+    var page: Page
 }
 
 struct SidebarView: View {
@@ -14,6 +19,8 @@ struct SidebarView: View {
     @State private var exportDocument: ExportDocument?
     @State private var exportType: UTType = .commaSeparatedText
     @State private var exportName = ""
+    /// Groups inside a server section the user flipped from their default (Awards and Poetry open, Raw Stats closed).
+    @State private var toggledGroups: Set<String> = []
 
     var body: some View {
         List(selection: $selection) {
@@ -46,40 +53,26 @@ struct SidebarView: View {
                 }
             }
 
-            if !model.boards.isEmpty {
-                Section("Awards") {
-                    ForEach(Award.all) { award in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(award.emoji)  \(award.name)")
-                            Text(award.winner(in: model.boards)?.label ?? "No winner yet")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .tag(SidebarItem.award(award.id))
-                    }
-                }
-                Section("Poetry Corner") {
-                    Label("Accidental Haikus (\(model.haikus.count))", systemImage: "leaf").tag(SidebarItem.haikus)
-                }
-            }
-
-            ForEach(Leaderboard.Category.allCases, id: \.self) { category in
-                let boards = model.boards.filter { $0.category == category }
-                if !boards.isEmpty {
-                    Section("Raw Stats · \(category.rawValue)") {
-                        ForEach(boards) { board in
-                            Label(board.title, systemImage: symbol(for: category)).tag(SidebarItem.board(board.id))
-                        }
+            ForEach(model.savedServers) { server in
+                Section(server.guildName, isExpanded: Binding(
+                    get: { model.isExpanded(server.guildID) },
+                    set: { model.setExpanded($0, guildID: server.guildID) })) {
+                    if let results = model.results[server.guildID] {
+                        serverRows(results, guildID: server.guildID)
+                    } else {
+                        Text("Couldn't load this server's saved scan.")
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
         }
         .navigationTitle("Year in Review")
         .toolbar {
-            if let archive = model.archive {
+            if let results = selection.flatMap({ model.results[$0.guildID] }) {
+                let archive = results.archive
                 Menu("Export", systemImage: "square.and.arrow.up") {
                     Button("Leaderboards (CSV)…") {
-                        export(Data(CSVExport.csv(for: model.boards).utf8), type: .commaSeparatedText,
+                        export(Data(CSVExport.csv(for: results.boards).utf8), type: .commaSeparatedText,
                                name: "\(archive.guildName) 2026 Leaderboards")
                     }
                     Button("Raw data (JSON)…") {
@@ -95,6 +88,45 @@ struct SidebarView: View {
         }
         .fileExporter(isPresented: Binding(get: { exportDocument != nil }, set: { if !$0 { exportDocument = nil } }),
                       document: exportDocument, contentType: exportType, defaultFilename: exportName) { _ in }
+    }
+
+    @ViewBuilder
+    private func serverRows(_ results: ServerResults, guildID: String) -> some View {
+        group("Awards", guildID: guildID, openByDefault: true) {
+            ForEach(Award.all) { award in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(award.emoji)  \(award.name)")
+                    Text(award.winner(in: results.boards)?.label ?? "No winner yet")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .tag(SidebarItem(guildID: guildID, page: .award(award.id)))
+            }
+        }
+        group("Poetry Corner", guildID: guildID, openByDefault: true) {
+            Label("Accidental Haikus (\(results.haikus.count))", systemImage: "leaf")
+                .tag(SidebarItem(guildID: guildID, page: .haikus))
+        }
+        ForEach(Leaderboard.Category.allCases, id: \.self) { category in
+            let boards = results.boards.filter { $0.category == category }
+            if !boards.isEmpty {
+                group("Raw Stats · \(category.rawValue)", guildID: guildID, openByDefault: false) {
+                    ForEach(boards) { board in
+                        Label(board.title, systemImage: symbol(for: category))
+                            .tag(SidebarItem(guildID: guildID, page: .board(board.id)))
+                    }
+                }
+            }
+        }
+    }
+
+    private func group<Content: View>(_ title: String, guildID: String, openByDefault: Bool,
+                                      @ViewBuilder content: @escaping () -> Content) -> some View {
+        let key = "\(guildID)/\(title)"
+        return DisclosureGroup(title, isExpanded: Binding(
+            get: { toggledGroups.contains(key) != openByDefault },
+            set: { if $0 == openByDefault { toggledGroups.remove(key) } else { toggledGroups.insert(key) } }),
+            content: content)
     }
 
     @ViewBuilder

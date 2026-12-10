@@ -25,6 +25,22 @@ nonisolated struct ArchiveStore: Sendable {
         return try decoder.decode(ServerArchive.self, from: Data(contentsOf: file))
     }
 
+    /// Just enough of an archive to list it in the sidebar without connecting to Discord.
+    struct SavedServer: Hashable, Sendable, Identifiable, Decodable {
+        var guildID: String
+        var guildName: String
+        var id: String { guildID }
+    }
+
+    /// Every server archive in the folder, sorted by name. Stats files and unreadable archives are skipped.
+    func savedServers() -> [SavedServer] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files
+            .filter { $0.pathExtension == "json" }
+            .compactMap { try? JSONDecoder().decode(SavedServer.self, from: Data(contentsOf: $0)) }
+            .sorted { $0.guildName.localizedStandardCompare($1.guildName) == .orderedAscending }
+    }
+
     func delete(guildID: String) throws {
         let file = url(guildID: guildID)
         if FileManager.default.fileExists(atPath: file.path) {

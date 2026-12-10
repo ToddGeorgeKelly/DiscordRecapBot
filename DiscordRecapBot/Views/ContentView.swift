@@ -4,15 +4,21 @@ struct ContentView: View {
     @State private var model = RecapModel()
     @State private var selection: SidebarItem?
 
+    /// The saved server the selection belongs to.
+    private var results: ServerResults? {
+        selection.flatMap { model.results[$0.guildID] }
+    }
+
     private var selectedAward: Award? {
-        guard case .award(let id) = selection else { return nil }
+        guard case .award(let id) = selection?.page else { return nil }
         return Award.all.first { $0.id == id }
     }
 
     private var selectedBoard: Leaderboard? {
-        switch selection {
-        case .award: model.boards.first { $0.id == selectedAward?.boardID }
-        case .board(let id): model.boards.first { $0.id == id }
+        let boards = results?.boards ?? []
+        return switch selection?.page {
+        case .award: boards.first { $0.id == selectedAward?.boardID }
+        case .board(let id): boards.first { $0.id == id }
         case .haikus, nil: nil
         }
     }
@@ -22,14 +28,14 @@ struct ContentView: View {
             SidebarView(model: model, selection: $selection)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320)
         } detail: {
-            if selection == .haikus {
-                HaikuListView(haikus: model.haikus)
+            if selection?.page == .haikus, let results {
+                HaikuListView(haikus: results.haikus)
             } else if let board = selectedBoard {
                 // New identity per selection so the Most/Least toggle resets to the award's direction.
                 LeaderboardView(board: board, award: selectedAward,
-                                singleMessages: model.boards.first { $0.id == selectedAward?.singleMessageBoardID })
+                                singleMessages: results?.boards.first { $0.id == selectedAward?.singleMessageBoardID })
                     .id(selection)
-            } else if model.archive == nil {
+            } else if model.savedServers.isEmpty {
                 SetupGuideView()
             } else {
                 ContentUnavailableView("Pick an award", systemImage: "trophy",

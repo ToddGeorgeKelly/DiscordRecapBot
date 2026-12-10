@@ -29,6 +29,23 @@ struct ArchiveStoreTests {
         try store.delete(guildID: "g1")
         #expect(try store.load(guildID: "g1") == nil)
     }
+
+    @Test func listsSavedServersByNameSkippingStatsAndBrokenFiles() throws {
+        let store = ArchiveStore(directory: directory)
+        try store.save(ServerArchive(guildID: "g2", guildName: "Zebra Club", rangeStart: .now, rangeEnd: .now))
+        try store.save(ServerArchive(guildID: "g1", guildName: "Apple Pals", rangeStart: .now, rangeEnd: .now))
+        try "stats".write(to: directory.appending(path: "g1-scan-stats.txt"), atomically: true, encoding: .utf8)
+        try "not json".write(to: directory.appending(path: "broken.json"), atomically: true, encoding: .utf8)
+
+        let servers = store.savedServers()
+
+        #expect(servers.map(\.guildID) == ["g1", "g2"])
+        #expect(servers.map(\.guildName) == ["Apple Pals", "Zebra Club"])
+    }
+
+    @Test func listsNothingWhenFolderIsMissing() {
+        #expect(ArchiveStore(directory: directory).savedServers().isEmpty)
+    }
 }
 
 struct CSVExportTests {

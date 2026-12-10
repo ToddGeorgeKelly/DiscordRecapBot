@@ -330,13 +330,29 @@ final class RecapModel {
         }
     }
 
-    /// The host's Discord user ID, whose messages never count as votes. There's no host sign-in yet, so nobody is skipped.
-    static let showHostID = ""
+    /// Host picks made this session, by guild ID (nil = cleared). Anything else is read from disk.
+    private var showHosts: [String: String?] = [:]
 
-    /// Starts (or restarts) a server's awards show from its current results and settings.
+    /// The user ID of this server's show host, whose messages never count as votes. Nil when nobody's picked.
+    func showHostID(guildID: String) -> String? {
+        if let picked = showHosts[guildID] { return picked }
+        return store.showHostID(guildID: guildID)
+    }
+
+    /// Saves who hosts this server's show. Takes effect when the show next starts or restarts.
+    func setShowHostID(_ userID: String?, guildID: String) {
+        showHosts[guildID] = .some(userID)
+        do {
+            try store.saveShowHostID(userID, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the show host: \(error.localizedDescription)"
+        }
+    }
+
+    /// Starts (or restarts) a server's awards show from its current results, settings, and host.
     func startShow(guildID: String) {
         guard let results = results[guildID] else { return }
-        shows[guildID] = ShowSession(show: results.makeShow(hostID: Self.showHostID), haikus: results.haikus)
+        shows[guildID] = ShowSession(show: results.makeShow(hostID: showHostID(guildID: guildID) ?? ""), haikus: results.haikus)
     }
 
     /// Changes a running show in place. Does nothing when the server has no show.

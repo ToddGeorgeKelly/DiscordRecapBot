@@ -31,8 +31,26 @@ nonisolated struct ServerArchive: Codable, Sendable {
 
 nonisolated struct ArchivedUser: Codable, Hashable, Sendable {
     var id: String
+    /// The server nickname if any, else the Discord display name, else the username.
     var displayName: String
     var isBot: Bool
+    // Profile details for matching typed votes and drawing avatars. Missing from older archives (nil until a rescan).
+    var username: String?
+    /// The account-wide display name, which a server nickname hides from `displayName`.
+    var globalName: String?
+    var nickname: String?
+    var avatarHash: String?
+    /// A server-specific avatar, used over `avatarHash` when set.
+    var guildAvatarHash: String?
+
+    /// Every name chat might type for this person, display name first, without repeats.
+    var names: [String] {
+        var names: [String] = []
+        for name in [displayName, username, globalName, nickname].compactMap(\.self) where !names.contains(name) {
+            names.append(name)
+        }
+        return names
+    }
 }
 
 nonisolated struct ArchivedChannel: Codable, Hashable, Sendable, Identifiable {

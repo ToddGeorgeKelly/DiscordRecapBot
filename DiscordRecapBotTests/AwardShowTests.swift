@@ -198,6 +198,34 @@ struct AwardShowTests {
         #expect(game.scoreboard.map(\.name) == ["Newbie"])
     }
 
+    @Test func votesInListsEveryoneWhoseVoteLandedNewestLast() {
+        var game = show()
+        #expect(game.votesIn.isEmpty)
+        game.open("yapper")
+        game.receive(authorID: "bob", content: "alice", at: at(3))
+        game.receive(authorID: "dana", content: "bob", at: at(2))
+        game.receive(authorID: "carl", content: "alice", at: at(1))
+        game.receive(authorID: "eve", content: "nobody we know", at: at(5))
+        game.receive(authorID: "bob", content: "carl", at: at(4)) // a changed vote moves to the end
+
+        #expect(game.votesIn == ["Carl", "Dana", "Bob"])
+
+        game.reveal()
+        #expect(game.votesIn.isEmpty)
+    }
+
+    @Test func votesInKeepsTheNewestNamesWhenThereAreTooMany() {
+        let names = (1...12).map { "P\($0)" }
+
+        let capped = AwardShow.newestVotesIn(names, limit: 5)
+        #expect(capped.shown == ["P8", "P9", "P10", "P11", "P12"])
+        #expect(capped.earlier == 7)
+
+        let all = AwardShow.newestVotesIn(Array(names.prefix(3)), limit: 5)
+        #expect(all.shown == ["P1", "P2", "P3"])
+        #expect(all.earlier == 0)
+    }
+
     // MARK: Tally and reveal
 
     @Test func tallyShowsTheMostPredictedPicksWithTiesShared() {

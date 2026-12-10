@@ -7,6 +7,7 @@ nonisolated struct DiscordUser: Decodable, Sendable {
     var id: String
     var username: String
     var globalName: String?
+    var avatar: String?
     var bot: Bool?
 
     var displayName: String { globalName ?? username }
@@ -20,6 +21,8 @@ nonisolated struct DiscordGuild: Decodable, Sendable, Identifiable, Hashable {
 nonisolated struct DiscordMember: Decodable, Sendable {
     var user: DiscordUser
     var nick: String?
+    /// The member's server-specific avatar hash, if they set one.
+    var avatar: String?
 }
 
 nonisolated struct DiscordChannel: Decodable, Sendable {
@@ -99,6 +102,21 @@ nonisolated extension JSONDecoder {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return decoder
+    }
+}
+
+nonisolated extension ArchivedUser {
+    /// A message author or reactor; no nickname or server avatar is known from these.
+    init(_ user: DiscordUser) {
+        self.init(id: user.id, displayName: user.displayName, isBot: user.bot ?? false,
+                  username: user.username, globalName: user.globalName, avatarHash: user.avatar)
+    }
+
+    init(_ member: DiscordMember) {
+        self.init(member.user)
+        displayName = member.nick ?? member.user.displayName
+        nickname = member.nick
+        guildAvatarHash = member.avatar
     }
 }
 

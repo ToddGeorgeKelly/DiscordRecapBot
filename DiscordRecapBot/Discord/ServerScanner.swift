@@ -26,8 +26,7 @@ nonisolated struct ServerScanner: Sendable {
         // Members (needs the Server Members intent; without it we fall back to message authors).
         if let members = try? await client.members(guildID: archive.guildID) {
             for member in members {
-                archive.users[member.user.id] = ArchivedUser(
-                    id: member.user.id, displayName: member.nick ?? member.user.displayName, isBot: member.user.bot ?? false)
+                archive.users[member.user.id] = ArchivedUser(member)
             }
             archive.memberIDs = Set(members.map(\.user.id))
         }
@@ -179,8 +178,9 @@ nonisolated struct ServerScanner: Sendable {
     }
 
     private func remember(_ user: DiscordUser, in archive: inout ServerArchive) {
-        if archive.users[user.id] == nil {
-            archive.users[user.id] = ArchivedUser(id: user.id, displayName: user.displayName, isBot: user.bot ?? false)
+        // Someone saved before profiles were recorded picks up their username and avatar too.
+        if archive.users[user.id]?.username == nil {
+            archive.users[user.id] = ArchivedUser(user)
         }
     }
 

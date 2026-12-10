@@ -19,6 +19,8 @@ struct StageView: View {
                 .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .background(.black)
+        .environment(\.stageAvatars, StageAvatars(guildID: guildID, users: model.results[guildID]?.archive.users ?? [:],
+                                                   cache: .standard))
         .navigationTitle("\(serverName) · Stage")
         .focusable()
         .focusEffectDisabled()
@@ -336,6 +338,43 @@ private struct StageAward: View {
                     .font(.system(size: 36))
                     .foregroundStyle(.white.opacity(0.6))
             }
+            votesIn
+        }
+    }
+
+    /// Everyone whose vote landed, newest last, so voters can spot theirs. Older names give way to "+N more".
+    @ViewBuilder
+    private var votesIn: some View {
+        let names = show.votesIn
+        if !names.isEmpty {
+            let (shown, earlier) = AwardShow.newestVotesIn(names, limit: 24)
+            VStack(spacing: 10) {
+                Text("Votes in")
+                    .font(.system(size: 22, weight: .bold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.white.opacity(0.5))
+                FlowLayout(spacing: 10) {
+                    if earlier > 0 {
+                        Text("+\(earlier) more")
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                    }
+                    ForEach(shown, id: \.self) { name in
+                        Text("✓ \(name)")
+                            .font(.system(size: 24, weight: .semibold))
+                            .lineLimit(1)
+                            .frame(maxWidth: 260)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                            .background(.white.opacity(0.1), in: .capsule)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .frame(maxWidth: 1500)
+            }
+            .padding(.top, 12)
         }
     }
 
@@ -411,7 +450,104 @@ private struct Confetti: View {
     }
 }
 
-/// An initials avatar circle with a name and the board value under it.
+/// Who's who for the stage's avatar circles: the server's people and where their pictures are cached.
+/// No cache (as in previews) means initials only.
+struct StageAvatars {
+    var guildID = ""
+    var users: [String: ArchivedUser] = [:]
+    var cache: AvatarCache?
+}
+
+extension EnvironmentValues {
+    @Entry var stageAvatars = StageAvatars()
+}
+
+/// A person's avatar, loaded from the cache in the background. Initials on a steady color show until it loads,
+/// and stay when there's no avatar, no saved profile (archives from before avatars need a rescan), or the download fails.
+private struct AvatarCircle: View {
+    /// Nil for a pair, which always shows initials.
+    let userID: String?
+    let name: String
+    let colorID: String
+    let size: CGFloat
+    @Environment(\.stageAvatars) private var avatars
+    @State private var image: NSImage?
+
+    var body: some View {
+        Text(AwardShow.initials(name))
+            .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
+            .frame(width: size, height: size)
+            .background(StagePerson.color(for: colorID).gradient, in: .circle)
+            .overlay {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size, height: size)
+                        .clipShape(.circle)
+                        .transition(.opacity)
+                }
+            }
+            .task(id: user) {
+                image = nil
+                guard let user, let cache = avatars.cache,
+                      let data = await cache.imageData(for: user, guildID: avatars.guildID) else { return }
+                withAnimation(.easeIn(duration: 0.2)) { image = NSImage(data: data) }
+            }
+    }
+
+    private var user: ArchivedUser? { userID.flatMap { avatars.users[$0] } }
+}
+
+/// Lays its children out in rows, left to right, wrapping when a row is full; each row is centered.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(for: subviews, width: proposal.width ?? .infinity)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(for: subviews, width: bounds.width) {
+            var x = bounds.midX - row.width / 2
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: .unspecified)
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(for subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            if !row.indices.isEmpty, row.width + spacing + size.width > width {
+                rows.append(row)
+                row = Row()
+            }
+            row.width += (row.indices.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.indices.append(index)
+        }
+        if !row.indices.isEmpty { rows.append(row) }
+        return rows
+    }
+}
+
+/// An avatar circle with a name and the board value under it.
 private struct StagePerson: View {
     let entry: Leaderboard.Entry
     let size: CGFloat
@@ -420,10 +556,7 @@ private struct StagePerson: View {
 
     var body: some View {
         VStack(spacing: size * 0.08) {
-            Text(AwardShow.initials(entry.label))
-                .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
-                .frame(width: size, height: size)
-                .background(Self.color(for: entry.id).gradient, in: .circle)
+            AvatarCircle(userID: entry.people.count == 1 ? entry.people[0] : nil, name: entry.label, colorID: entry.id, size: size)
                 .overlay { Circle().strokeBorder(highlight ? .yellow : .white.opacity(0.3), lineWidth: highlight ? 6 : 2) }
                 .shadow(color: highlight ? .yellow.opacity(0.5) : .clear, radius: 24)
             Text(entry.label)
@@ -508,10 +641,7 @@ private struct StageScoreboard: View {
                 .font(.system(size: 40, weight: .heavy, design: .rounded))
                 .foregroundStyle(medal(score.rank))
                 .frame(width: 70, alignment: .trailing)
-            Text(AwardShow.initials(score.name))
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-                .frame(width: 64, height: 64)
-                .background(StagePerson.color(for: score.id).gradient, in: .circle)
+            AvatarCircle(userID: score.id, name: score.name, colorID: score.id, size: 64)
             Text(score.name)
                 .font(.system(size: 38, weight: score.rank == 1 ? .heavy : .semibold))
                 .lineLimit(1)
@@ -588,8 +718,38 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Predicting, many votes") {
+    StageContent(session: StagePreviewData.session(predicting: "yapper", voters: 30), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
 /// Sample show data for previews.
 enum StagePreviewData {
+    /// An award taking predictions, with this many people's votes in.
+    static func session(predicting awardID: String, voters: Int) -> ShowSession {
+        let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
+        let voterNames = "Maximilian Fairweather,Jo,Sam,Priya,Lee,Kat,Oscar,Bea,Ty,Mo,Ana,Rufus,Zed,Ivy,Hal,Uma,Gus,Nell,Otto,Wren,Cy,Dot,Eli,Fay,Ike,Jules,Kit,Liv,Max,Ned"
+            .split(separator: ",").map(String.init)
+        var users: [String: ArchivedUser] = [:]
+        for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
+        for (index, name) in voterNames.prefix(voters).enumerated() {
+            users["v\(index)"] = ArchivedUser(id: "v\(index)", displayName: name, isBot: false)
+        }
+        let boards = Award.all.map { award in
+            Leaderboard(id: award.boardID, title: award.name, blurb: "", category: .activity,
+                        entries: names.enumerated().map { index, name in
+                            Leaderboard.Entry(id: name, label: name.capitalized, value: Double(700 - index * 90), people: [name])
+                        })
+        }
+        var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: ""), haikus: [])
+        session.select(awardID)
+        for index in 0..<min(voters, voterNames.count) {
+            session.enterPrediction(voterID: "v\(index)", text: names[index % names.count],
+                                    at: Date(timeIntervalSince1970: Double(index)))
+        }
+        return session
+    }
+
     static func session(revealing awardID: String? = nil) -> ShowSession {
         let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
         var users: [String: ArchivedUser] = [:]

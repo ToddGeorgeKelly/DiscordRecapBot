@@ -135,6 +135,28 @@ nonisolated struct ArchiveStore: Sendable {
         try encoder.encode(settings).write(to: customAwardsURL(guildID: guildID), options: .atomic)
     }
 
+    private func showHostURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-show-host.txt")
+    }
+
+    /// The user ID of whoever hosts this server's show; their messages never count as votes. Nil when nobody's picked.
+    func showHostID(guildID: String) -> String? {
+        guard let text = try? String(contentsOf: showHostURL(guildID: guildID), encoding: .utf8) else { return nil }
+        let id = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.isEmpty ? nil : id
+    }
+
+    /// Nil or blank clears the host, so nobody's votes are skipped.
+    func saveShowHostID(_ userID: String?, guildID: String) throws {
+        let file = showHostURL(guildID: guildID)
+        if let userID, !userID.isEmpty {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try userID.write(to: file, atomically: true, encoding: .utf8)
+        } else if FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
     func delete(guildID: String) throws {
         let file = url(guildID: guildID)
         if FileManager.default.fileExists(atPath: file.path) {

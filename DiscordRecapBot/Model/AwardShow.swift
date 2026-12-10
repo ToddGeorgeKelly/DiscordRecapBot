@@ -60,7 +60,7 @@ nonisolated struct AwardShow: Sendable {
     /// Someone chat can vote for, matched by mention or by any of their names.
     struct Candidate: Hashable, Sendable {
         var id: String
-        /// Display name first; usernames and nicknames can be added later.
+        /// Display name first, then username, Discord display name, and server nickname.
         var names: [String]
 
         /// Whether a typed message is one of this person's names: case- and accent-insensitive, ignoring a leading "@".
@@ -161,7 +161,7 @@ nonisolated struct AwardShow: Sendable {
         candidates = users.values
             .filter { !$0.isBot && !hidden.contains($0.id) }
             .sorted { $0.id < $1.id }
-            .map { Candidate(id: $0.id, names: [$0.displayName]) }
+            .map { Candidate(id: $0.id, names: $0.names) }
         self.hostID = hostID
         botIDs = Set(users.values.filter(\.isBot).map(\.id))
         names = users.mapValues(\.displayName)
@@ -220,6 +220,19 @@ nonisolated struct AwardShow: Sendable {
 
     /// Current votes for the predicting tile: voter → pick.
     var votes: [String: String] { openVotes.mapValues(\.pick) }
+
+    /// Display names of everyone whose vote is in on the predicting tile, in the order their current votes came in (newest last),
+    /// so voters can see theirs land. Empty when no tile is predicting.
+    var votesIn: [String] {
+        openVotes.map { (name: name(of: $0.key), at: $0.value.at) }
+            .sorted { ($0.at, $0.name) < ($1.at, $1.name) }
+            .map(\.name)
+    }
+
+    /// The newest `limit` names for the stage, and how many earlier ones are left off ("+N more").
+    static func newestVotesIn(_ names: [String], limit: Int) -> (shown: [String], earlier: Int) {
+        (Array(names.suffix(limit)), max(0, names.count - limit))
+    }
 
     var tally: Tally? {
         guard predicting != nil, !openVotes.isEmpty else { return nil }

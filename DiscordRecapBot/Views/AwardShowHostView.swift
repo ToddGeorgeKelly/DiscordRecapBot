@@ -24,8 +24,12 @@ struct AwardShowHostView: View {
                 } description: {
                     Text("Run \(serverName)'s awards as a live game: open the stage window, share it in OBS or Discord, and let chat predict each winner.")
                 } actions: {
-                    Button("Start the Show") { model.startShow(guildID: guildID) }
-                        .buttonStyle(.borderedProminent)
+                    VStack(spacing: 16) {
+                        Button("Start the Show") { model.startShow(guildID: guildID) }
+                            .buttonStyle(.borderedProminent)
+                        hostPicker
+                            .frame(width: 320)
+                    }
                 }
             }
         }
@@ -45,8 +49,9 @@ struct AwardShowHostView: View {
                     Spacer()
                     Button("Restart Show…", role: .destructive) { confirmingRestart = true }
                 }
+                hostPicker
             } footer: {
-                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale.")
+                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host takes effect on Restart Show.")
             }
 
             Section("Stage") {
@@ -106,8 +111,13 @@ struct AwardShowHostView: View {
                 feedback = nil
             }
         } message: {
-            Text("Every tile goes back to not run and all predictions and points are cleared. Award and omit changes since the show started are picked up.")
+            Text("Every tile goes back to not run and all predictions and points are cleared. Award, omit, and host changes since the show started are picked up.")
         }
+    }
+
+    private var hostPicker: some View {
+        ShowHostPicker(users: model.results[guildID].map { Array($0.archive.users.values) } ?? [],
+                       hostID: model.showHostID(guildID: guildID)) { model.setShowHostID($0, guildID: guildID) }
     }
 
     private func predictionsSection(_ session: ShowSession) -> some View {
@@ -180,5 +190,54 @@ struct AwardShowHostView: View {
 
     private func update(_ change: (inout ShowSession) -> Void) {
         withAnimation(.spring(duration: 0.5)) { model.updateShow(guildID: guildID, change) }
+    }
+}
+
+/// "You are": the host @-picks themselves from the server's members so their own messages never count as votes.
+/// Blank means nobody is skipped.
+struct ShowHostPicker: View {
+    let users: [ArchivedUser]
+    let hostID: String?
+    let onChange: (String?) -> Void
+    @State private var text = ""
+
+    private var suggestions: [ArchivedUser] {
+        OmitList.suggestions(for: text, users: users, omitted: [], limit: 6)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let hostID {
+                LabeledContent("You are") {
+                    HStack(spacing: 4) {
+                        Text("@\(users.first { $0.id == hostID }?.displayName ?? hostID)")
+                            .lineLimit(1)
+                        Button("Clear host", systemImage: "xmark.circle.fill") { onChange(nil) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 8)
+                    .background(.tint.opacity(0.15), in: .capsule)
+                }
+            } else {
+                TextField("You are", text: $text, prompt: Text("Type @ to find yourself (optional)"))
+                    .onSubmit { if let first = suggestions.first { pick(first) } }
+                ForEach(suggestions, id: \.id) { user in
+                    Button { pick(user) } label: {
+                        Label("@\(user.displayName)", systemImage: "person.crop.circle")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func pick(_ user: ArchivedUser) {
+        onChange(user.id)
+        text = ""
     }
 }

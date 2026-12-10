@@ -7,6 +7,8 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var status = 200
         var body: Any = [Any]()
         var headers: [String: String] = [:]
+        /// Sent as-is instead of `body`, e.g. image bytes.
+        var raw: Data?
     }
 
     private let lock = NSLock()
@@ -38,7 +40,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         defer { lock.withLock { inFlight -= 1 } }
         if delay > .zero { try await Task.sleep(for: delay) }
         let reply = route(request, previousHits)
-        let data = try JSONSerialization.data(withJSONObject: reply.body, options: [.fragmentsAllowed])
+        let data = try reply.raw ?? JSONSerialization.data(withJSONObject: reply.body, options: [.fragmentsAllowed])
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         return (data, response)
     }

@@ -8,17 +8,19 @@ nonisolated struct ScanProgress: Sendable {
 }
 
 /// Walks every readable channel and thread in a server and fills in a `ServerArchive`.
-/// Channels already marked complete are skipped, so an interrupted scan can resume.
+/// Channels already marked complete are skipped, and a pending channel picks up after its
+/// newest saved message, so an interrupted scan can resume without refetching.
 nonisolated struct ServerScanner: Sendable {
     /// How many channels are fetched at once. Discord rate-limits each channel separately,
     /// so overlapping a few hides the time one channel spends waiting for its limit to reset.
     static let maxConcurrentChannels = 4
     let client: DiscordClient
 
+    /// `onCheckpoint` gets the archive after every page and finished channel; any of them can be saved and resumed.
     func scan(into archive: inout ServerArchive,
               includeReactors: Bool,
               onProgress: (ScanProgress) async -> Void,
-              onChannelFinished: (ServerArchive) async -> Void = { _ in }) async throws {
+              onCheckpoint: (ServerArchive) async -> Void = { _ in }) async throws {
         archive.includesReactors = includeReactors
 
         // Members (needs the Server Members intent; without it we fall back to message authors).
@@ -37,7 +39,7 @@ nonisolated struct ServerScanner: Sendable {
         let total = archive.channels.count
         let queue = archive.channels.indices.filter { archive.channels[$0].status == .pending }
         var nextInQueue = 0
-        var running: [Int: Int] = [:] // channel index → messages collected so far
+        var running = Set<Int>() // channel indices
         let (events, sink) = AsyncStream.makeStream(of: ChannelEvent.self)
         defer { sink.finish() }
 
@@ -48,17 +50,19 @@ nonisolated struct ServerScanner: Sendable {
                     let index = queue[nextInQueue]
                     nextInQueue += 1
                     let channelID = archive.channels[index].id
-                    // Drop partial results from an interrupted earlier attempt at this channel.
-                    archive.messages.removeAll { $0.channelID == channelID }
-                    running[index] = 0
+                    // Pick up after the newest message an interrupted earlier attempt already saved.
+                    let saved = archive.messages.filter { $0.channelID == channelID }
+                    let resumeID = saved.max { (UInt64($0.id) ?? 0) < (UInt64($1.id) ?? 0) }?.id
+                    archive.channels[index].messageCount = saved.count
+                    running.insert(index)
                     let (start, end) = (archive.rangeStart, archive.rangeEnd)
                     group.addTask {
                         do {
-                            let result = try await scanChannel(index, id: channelID, from: start, to: end,
-                                                               includeReactors: includeReactors) { collected in
-                                sink.yield(.page(index: index, collected: collected))
+                            let status = try await scanChannel(id: channelID, after: resumeID, from: start, to: end,
+                                                               includeReactors: includeReactors) { messages, users in
+                                sink.yield(.page(index: index, messages: messages, users: users))
                             }
-                            sink.yield(.finished(result))
+                            sink.yield(.finished(index: index, status: status))
                         } catch {
                             sink.yield(.failed(error))
                         }
@@ -67,9 +71,9 @@ nonisolated struct ServerScanner: Sendable {
             }
             func reportProgress() async {
                 await onProgress(ScanProgress(
-                    channelNames: running.keys.sorted().map { archive.channels[$0].name },
+                    channelNames: running.sorted().map { archive.channels[$0].name },
                     channelsDone: archive.channels.filter { $0.status != .pending }.count,
-                    channelsTotal: total, messagesCollected: archive.messages.count + running.values.reduce(0, +)))
+                    channelsTotal: total, messagesCollected: archive.messages.count))
             }
 
             try Task.checkCancellation()
@@ -78,19 +82,21 @@ nonisolated struct ServerScanner: Sendable {
             await reportProgress()
             eventLoop: for await event in events {
                 switch event {
-                case let .page(index, collected):
-                    running[index] = collected
+                case let .page(index, messages, users):
+                    // Merged page by page, so a stopped scan keeps everything fetched so far.
+                    archive.channels[index].messageCount += messages.count
+                    archive.messages += messages
+                    users.forEach { remember($0, in: &archive) }
+                    archive.lastUpdated = Date()
+                    await onCheckpoint(archive)
                     await reportProgress()
                 case let .failed(error):
                     throw error // leaving the group cancels the other channels
-                case let .finished(result):
-                    running[result.index] = nil
-                    archive.channels[result.index].status = result.status
-                    archive.channels[result.index].messageCount = result.messages.count
-                    archive.messages += result.messages
-                    result.users.forEach { remember($0, in: &archive) }
+                case let .finished(index, status):
+                    running.remove(index)
+                    archive.channels[index].status = status
                     archive.lastUpdated = Date()
-                    await onChannelFinished(archive)
+                    await onCheckpoint(archive)
                     try Task.checkCancellation()
                     startChannels()
                     if running.isEmpty { break eventLoop }
@@ -106,32 +112,26 @@ nonisolated struct ServerScanner: Sendable {
 
     /// What a channel's child task tells the parent task.
     private enum ChannelEvent: Sendable {
-        case page(index: Int, collected: Int)
-        case finished(ChannelResult)
+        /// One page of messages, oldest first, plus authors and reactors seen for the first time.
+        case page(index: Int, messages: [ArchivedMessage], users: [DiscordUser])
+        case finished(index: Int, status: ArchivedChannel.Status)
         case failed(any Error)
     }
 
-    private struct ChannelResult: Sendable {
-        let index: Int
-        let status: ArchivedChannel.Status
-        let messages: [ArchivedMessage]
-        /// Authors and reactors, first sighting only, in the order they were seen.
-        let users: [DiscordUser]
-    }
-
-    /// Fetches one channel's messages (and reactors) without touching the archive.
-    /// A channel the bot can't read comes back as `.noAccess` with whatever it got so far.
-    private func scanChannel(_ index: Int, id channelID: String, from start: Date, to end: Date, includeReactors: Bool,
-                             onPage: @Sendable (Int) -> Void) async throws -> ChannelResult {
-        var collected: [ArchivedMessage] = []
-        var users: [DiscordUser] = []
+    /// Fetches one channel's messages (and reactors) after `resumeID` without touching the archive,
+    /// handing each page to `onPage`. A channel the bot can't read finishes as `.noAccess`.
+    private func scanChannel(id channelID: String, after resumeID: String?, from start: Date, to end: Date,
+                             includeReactors: Bool,
+                             onPage: @Sendable ([ArchivedMessage], [DiscordUser]) -> Void) async throws -> ArchivedChannel.Status {
         var seen = Set<String>()
-        func see(_ user: DiscordUser) {
-            if seen.insert(user.id).inserted { users.append(user) }
-        }
         let status: ArchivedChannel.Status
         do {
-            try await client.messages(channelID: channelID, from: start, to: end) { page in
+            try await client.messages(channelID: channelID, after: resumeID, from: start, to: end) { page in
+                var collected: [ArchivedMessage] = []
+                var users: [DiscordUser] = []
+                func see(_ user: DiscordUser) {
+                    if seen.insert(user.id).inserted { users.append(user) }
+                }
                 for message in page {
                     var archived = ArchivedMessage(message)
                     see(message.author)
@@ -142,14 +142,14 @@ nonisolated struct ServerScanner: Sendable {
                     }
                     collected.append(archived)
                 }
-                onPage(collected.count)
+                onPage(collected, users)
             }
             status = .complete
         } catch let error as DiscordError {
             guard case .http(let code, _) = error, code == 403 || code == 404 else { throw error }
             status = .noAccess
         }
-        return ChannelResult(index: index, status: status, messages: collected, users: users)
+        return status
     }
 
     // MARK: Helpers

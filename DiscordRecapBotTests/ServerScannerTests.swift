@@ -171,18 +171,13 @@ struct ServerScannerTests {
     @Test func parallelScanCollectsEveryChannelsMessagesReactorsAndStatus() async throws {
         let client = DiscordClient(token: "abc", transport: busyServer(delay: .milliseconds(5)), sleep: SleepRecorder().sleep)
         var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
-        // Leftovers from an interrupted run of c2 must be replaced, not duplicated.
-        archive.channels = [ArchivedChannel(id: "c2", name: "chan2", status: .pending)]
-        let stale = try JSONDecoder.discord.decode(DiscordMessage.self, from: JSONSerialization.data(
-            withJSONObject: messageJSON(id: snowflake(start, plus: 2001 << 22), channel: "c2", author: "ac2")))
-        archive.messages = [ArchivedMessage(stale)]
-        var finishedSnapshots = 0
+        var lastCheckpoint: ServerArchive?
         var lastProgress: ScanProgress?
 
         try await ServerScanner(client: client).scan(
             into: &archive, includeReactors: true,
             onProgress: { lastProgress = $0 },
-            onChannelFinished: { _ in finishedSnapshots += 1 })
+            onCheckpoint: { lastCheckpoint = $0 })
 
         let counts = Dictionary(uniqueKeysWithValues: archive.channels.map { ($0.id, $0.messageCount) })
         #expect(counts == ["c1": 102, "c2": 2, "c3": 0, "c4": 2, "c5": 2, "c6": 2])
@@ -196,7 +191,7 @@ struct ServerScannerTests {
         }
         #expect(archive.users["fan"]?.displayName == "fan")
         #expect(archive.messages.filter { $0.reactions.first?.userIDs == ["fan"] }.count == 5)
-        #expect(finishedSnapshots == 6)
+        #expect(lastCheckpoint?.messages.count == 110)
         #expect(lastProgress?.channelsTotal == 6)
     }
 
@@ -210,5 +205,63 @@ struct ServerScannerTests {
         }
 
         #expect(mostAtOnce == 4)
+    }
+    /// One channel, c1, holding 250 messages that the fake pages through by `after` like Discord does.
+    private func bigChannel(delay: Duration = .zero) -> FakeTransport {
+        let start = start
+        let ids = (1...250).map { UInt64(Snowflake.id(for: start))! + (UInt64($0) << 22) }
+        return FakeTransport(delay: delay) { request, _ in
+            switch request.url!.path {
+            case "/api/v10/guilds/g1/channels": return .init(body: [["id": "c1", "name": "general", "type": 0]])
+            case "/api/v10/guilds/g1/threads/active": return .init(body: ["threads": []])
+            case "/api/v10/channels/c1/messages":
+                let after = UInt64(request.query("after")!)!
+                // Discord sends the page newest first.
+                return .init(body: ids.filter { $0 > after }.prefix(100).reversed()
+                    .map { messageJSON(id: String($0), channel: "c1", author: "u\($0 % 3)") })
+            default: return .init(body: ["threads": [], "has_more": false])
+            }
+        }
+    }
+
+    @Test func stoppingMidChannelKeepsFetchedMessagesAndResumesAfterTheLastOne() async throws {
+        let transport = bigChannel(delay: .milliseconds(20))
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+
+        // Stop as soon as the first page has been counted, like pressing Stop mid-channel.
+        await #expect(throws: CancellationError.self) {
+            try await ServerScanner(client: client).scan(into: &archive, includeReactors: false) { progress in
+                if progress.messagesCollected > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+
+        let kept = archive.messages.filter { $0.channelID == "c1" }
+        #expect(kept.count >= 100)
+        #expect(archive.channels.first?.status == .pending)
+        let lastKept = try #require(kept.map { UInt64($0.id)! }.max())
+        let firstRun = transport.requests.count
+
+        try await ServerScanner(client: client).scan(into: &archive, includeReactors: false) { _ in }
+
+        let resumed = transport.requests.dropFirst(firstRun).filter { $0.url!.path == "/api/v10/channels/c1/messages" }
+        #expect(resumed.first?.query("after") == String(lastKept))
+        #expect(archive.messages.count == 250)
+        #expect(Set(archive.messages.map(\.id)).count == 250)
+        #expect(archive.channels.first?.status == .complete)
+        #expect(archive.channels.first?.messageCount == 250)
+    }
+    @Test func checkpointsIncludeAChannelStillInProgress() async throws {
+        let client = DiscordClient(token: "abc", transport: bigChannel(), sleep: SleepRecorder().sleep)
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: start, rangeEnd: end)
+        var midChannel: [Int] = []
+
+        try await ServerScanner(client: client).scan(into: &archive, includeReactors: false, onProgress: { _ in },
+                                                     onCheckpoint: { snapshot in
+            if snapshot.channels.first?.status == .pending { midChannel.append(snapshot.messages.count) }
+        })
+
+        // Saving any of these and quitting would keep the pages fetched so far.
+        #expect(midChannel == [100, 200, 250])
     }
 }

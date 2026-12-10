@@ -89,9 +89,10 @@ nonisolated final class DiscordClient: Sendable {
     }
 
     /// Delivers messages from `start` up to (not including) `end`, oldest first, one page at a time.
-    func messages(channelID: String, from start: Date, to end: Date,
+    /// Pass `after` to pick up just past a message already fetched.
+    func messages(channelID: String, after resumeID: String? = nil, from start: Date, to end: Date,
                   onPage: ([DiscordMessage]) async throws -> Void) async throws {
-        var after = Snowflake.id(for: start)
+        var after = resumeID ?? Snowflake.id(for: start)
         let endID = UInt64(Snowflake.id(for: end)) ?? .max
         while true {
             let page: [DiscordMessage] = try await get("channels/\(channelID)/messages",

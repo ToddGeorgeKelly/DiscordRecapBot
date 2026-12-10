@@ -116,7 +116,7 @@ final class RecapModel {
                 try await ServerScanner(client: client).scan(
                     into: &archive, includeReactors: includeReactors,
                     onProgress: { progress in await self.show(progress) },
-                    onChannelFinished: { snapshot in
+                    onCheckpoint: { snapshot in
                         // Checkpoint at most every 30 seconds so big archives don't spend all their time saving.
                         guard Date().timeIntervalSince(lastSave) > 30 else { return }
                         try? store.save(snapshot)

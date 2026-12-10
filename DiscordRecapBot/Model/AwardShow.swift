@@ -1,0 +1,258 @@
+import Foundation
+
+extension Award {
+    /// A themed column on the awards show grid. Every award belongs to exactly one.
+    nonisolated enum Column: String, CaseIterable, Sendable {
+        case volumeAndTiming, crowdFavorites, style, accidental, pairs, leastOfUs, afterHours
+
+        var title: String {
+            switch self {
+            case .volumeAndTiming: "Volume & Timing"
+            case .crowdFavorites: "Crowd Favorites"
+            case .style: "Style"
+            case .accidental: "Accidental"
+            case .pairs: "Pairs"
+            case .leastOfUs: "The Least Of Us"
+            case .afterHours: "🔞 After Hours"
+            }
+        }
+
+        /// Award IDs in this column, top to bottom.
+        var awardIDs: [String] {
+            switch self {
+            case .volumeAndTiming:
+                ["yapper", "novelist", "night_owl", "early_bird", "hard_at_work", "weekend", "streak", "main_character", "make_a_wish"]
+            case .crowdFavorites: ["crowd_pleaser", "hit_rate", "pins", "most_wanted", "starter", "reviver", "killer", "monologue"]
+            case .style: ["meme_lord", "gif", "links", "caps", "questions", "laughs", "emojis", "editor", "pinger", "tourist"]
+            case .accidental:
+                ["accidental_poet", "pangram", "palindrome", "keyboard_smash", "nice", "talking_to_myself", "trendsetter", "emoji_trendsetter"]
+            case .pairs: ["duo", "jinx"]
+            case .leastOfUs: ["few_words", "tough_crowd", "ghost"]
+            case .afterHours: Award.afterHours.map(\.id)
+            }
+        }
+    }
+
+    nonisolated var column: Column? {
+        Column.allCases.first { $0.awardIDs.contains(id) }
+    }
+}
+
+/// The live prediction game: the host opens award tiles one at a time, chat votes on who'll win, then the winner is revealed.
+/// Pure state; polling Discord and drawing the stage live elsewhere.
+nonisolated struct AwardShow: Sendable {
+
+    /// Someone chat can vote for, matched by mention or by any of their names.
+    struct Candidate: Hashable, Sendable {
+        var id: String
+        /// Display name first; usernames and nicknames can be added later.
+        var names: [String]
+
+        /// Whether a typed message is one of this person's names: case- and accent-insensitive, ignoring a leading "@".
+        func matches(_ typed: String) -> Bool {
+            let wanted = Candidate.normalized(typed)
+            return !wanted.isEmpty && names.contains { Candidate.normalized($0) == wanted }
+        }
+
+        static func normalized(_ text: String) -> String {
+            var text = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasPrefix("@") { text = text.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines) }
+            return text.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,"))
+        }
+    }
+
+    enum TileState: Hashable, Sendable {
+        case notRun, predicting, revealed
+    }
+
+    struct Tile: Identifiable, Hashable, Sendable {
+        var award: Award
+        var state: TileState
+        /// Everyone tied for the award. A pair award's entry holds both people.
+        var winners: [Leaderboard.Entry]
+        /// Display names of everyone who called it, sorted. Empty until revealed.
+        var correctGuessers: [String]
+        var id: String { award.id }
+        var guessersLine: String { AwardShow.guessersLine(correctGuessers) }
+    }
+
+    struct ColumnTiles: Identifiable, Hashable, Sendable {
+        var column: Award.Column
+        var tiles: [Tile]
+        var id: Award.Column { column }
+    }
+
+    /// The most-predicted pick so far, shown before the reveal.
+    struct Tally: Hashable, Sendable {
+        /// Display names of the picks with the most votes, sorted. More than one when tied.
+        var leaders: [String]
+        /// Votes each leader got.
+        var votes: Int
+        /// Votes cast in all.
+        var total: Int
+    }
+
+    struct Score: Identifiable, Hashable, Sendable {
+        /// Ties share a rank: 1, 1, 3.
+        var rank: Int
+        /// The predictor's user ID.
+        var id: String
+        var name: String
+        var points: Int
+    }
+
+    private struct Vote: Sendable {
+        var pick: String
+        var at: Date
+    }
+
+    /// Show these columns' After Hours tiles. Off by default.
+    var includesAfterHours = false
+    /// Award IDs the host unticked before the show.
+    var leftOff: Set<String> = []
+    /// The award whose votes are open, if any.
+    private(set) var predicting: String?
+
+    private let awards: [Award]
+    private let winners: [String: [Leaderboard.Entry]]
+    private let candidates: [Candidate]
+    private let hostID: String
+    private let botIDs: Set<String>
+    private var names: [String: String]
+    private var openVotes: [String: Vote] = [:]
+    /// Each revealed award's final votes: voter → pick.
+    private var revealed: [String: [String: String]] = [:]
+
+    /// `hidden` is everyone left out of the results (omitted, and former members if the host hides them); they can't win.
+    init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String) {
+        let allBoards = boards + afterHoursBoards
+        awards = Award.all + Award.afterHours
+        var winners: [String: [Leaderboard.Entry]] = [:]
+        for award in awards {
+            guard let top = award.winner(in: allBoards),
+                  let board = allBoards.first(where: { $0.id == award.boardID }) else { continue }
+            winners[award.id] = board.entries.filter { $0.value == top.value }
+        }
+        self.winners = winners
+        candidates = users.values
+            .filter { !$0.isBot && !hidden.contains($0.id) }
+            .sorted { $0.id < $1.id }
+            .map { Candidate(id: $0.id, names: [$0.displayName]) }
+        self.hostID = hostID
+        botIDs = Set(users.values.filter(\.isBot).map(\.id))
+        names = users.mapValues(\.displayName)
+    }
+
+    // MARK: Running the show
+
+    /// Opens votes for a tile that's on the grid and not yet run. Fails while another tile is predicting.
+    @discardableResult
+    mutating func open(_ awardID: String) -> Bool {
+        guard predicting == nil, revealed[awardID] == nil, isOnGrid(awardID) else { return false }
+        predicting = awardID
+        openVotes = [:]
+        return true
+    }
+
+    /// Reads a chat message as a vote. Returns whether it counted. The newest vote per person wins.
+    @discardableResult
+    mutating func receive(authorID: String, authorName: String? = nil, content: String, at date: Date) -> Bool {
+        guard predicting != nil, authorID != hostID, !botIDs.contains(authorID),
+              let pick = candidate(in: content) else { return false }
+        if let earlier = openVotes[authorID], earlier.at > date { return false }
+        openVotes[authorID] = Vote(pick: pick, at: date)
+        if let authorName, names[authorID] == nil { names[authorID] = authorName }
+        return true
+    }
+
+    /// Closes votes on the predicting tile and scores it.
+    mutating func reveal() {
+        guard let awardID = predicting else { return }
+        revealed[awardID] = openVotes.mapValues(\.pick)
+        predicting = nil
+        openVotes = [:]
+    }
+
+    /// Puts a revealed (or predicting) tile back to not-yet-run and takes back its points.
+    mutating func runAgain(_ awardID: String) {
+        revealed[awardID] = nil
+        if predicting == awardID {
+            predicting = nil
+            openVotes = [:]
+        }
+    }
+
+    // MARK: Reading the state
+
+    /// Current votes for the predicting tile: voter → pick.
+    var votes: [String: String] { openVotes.mapValues(\.pick) }
+
+    var tally: Tally? {
+        guard predicting != nil, !openVotes.isEmpty else { return nil }
+        let counts = Dictionary(grouping: openVotes.values, by: \.pick).mapValues(\.count)
+        let top = counts.values.max() ?? 0
+        let leaders = counts.filter { $0.value == top }.keys.map(name(of:)).sorted()
+        return Tally(leaders: leaders, votes: top, total: openVotes.count)
+    }
+
+    /// The grid: columns in show order, each with its tiles. Empty columns are left out.
+    var tiles: [ColumnTiles] {
+        Award.Column.allCases.compactMap { column in
+            let tiles = column.awardIDs.compactMap { id -> Tile? in
+                guard isOnGrid(id), let award = awards.first(where: { $0.id == id }) else { return nil }
+                let state: TileState = predicting == id ? .predicting : revealed[id] != nil ? .revealed : .notRun
+                return Tile(award: award, state: state, winners: winners[id] ?? [],
+                            correctGuessers: correctGuessers(for: id).map(name(of:)).sorted())
+            }
+            return tiles.isEmpty ? nil : ColumnTiles(column: column, tiles: tiles)
+        }
+    }
+
+    /// Everyone who voted on a revealed award, ranked by points.
+    var scoreboard: [Score] {
+        var points: [String: Int] = [:]
+        for (awardID, votes) in revealed {
+            for voter in votes.keys where points[voter] == nil { points[voter] = 0 }
+            for voter in correctGuessers(for: awardID) { points[voter, default: 0] += 1 }
+        }
+        let sorted = points.map { (id: $0.key, name: name(of: $0.key), points: $0.value) }
+            .sorted { ($1.points, $0.name, $0.id) < ($0.points, $1.name, $1.id) }
+        return sorted.enumerated().map { index, row in
+            let rank = (sorted.firstIndex { $0.points == row.points } ?? index) + 1
+            return Score(rank: rank, id: row.id, name: row.name, points: row.points)
+        }
+    }
+
+    /// "✅ Sam, Jo, Al" for up to three names; past that, the first two and "+N more".
+    static func guessersLine(_ names: [String]) -> String {
+        guard !names.isEmpty else { return "Nobody saw it coming" }
+        let shown = names.count <= 3 ? names : Array(names.prefix(2)) + ["+\(names.count - 2) more"]
+        return "✅ " + shown.joined(separator: ", ")
+    }
+
+    // MARK: Helpers
+
+    private func isOnGrid(_ awardID: String) -> Bool {
+        winners[awardID] != nil && !leftOff.contains(awardID)
+            && (includesAfterHours || !Award.afterHours.contains { $0.id == awardID })
+    }
+
+    private func correctGuessers(for awardID: String) -> [String] {
+        guard let votes = revealed[awardID] else { return [] }
+        let winningPeople = Set((winners[awardID] ?? []).flatMap(\.people))
+        return votes.filter { winningPeople.contains($0.value) }.map(\.key)
+    }
+
+    private func name(of userID: String) -> String { names[userID] ?? userID }
+
+    /// The first mentioned candidate, else the candidate the whole message names. Nil when nobody (or more than one) matches.
+    private func candidate(in content: String) -> String? {
+        let ids = Set(candidates.map(\.id))
+        for match in content.matches(of: /<@!?([^>\s]+)>/) where ids.contains(String(match.1)) {
+            return String(match.1)
+        }
+        let named = candidates.filter { $0.matches(content) }
+        return named.count == 1 ? named[0].id : nil
+    }
+}

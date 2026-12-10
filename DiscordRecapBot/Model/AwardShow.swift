@@ -243,6 +243,19 @@ nonisolated struct AwardShow: Sendable {
         }
     }
 
+    /// The line under the grid's title, counting only tiles on the grid:
+    /// "41 awards tonight", "12 of 41 awards revealed", "All 41 awards revealed".
+    var progress: String {
+        let onGrid = tiles.flatMap(\.tiles)
+        let total = onGrid.count
+        let done = onGrid.filter { $0.state == .revealed }.count
+        switch done {
+        case 0: return "\(total) \(total == 1 ? "award" : "awards") tonight"
+        case total: return total == 1 ? "The award is revealed" : "All \(total) awards revealed"
+        default: return "\(done) of \(total) awards revealed"
+        }
+    }
+
     /// The tile for this award, if it's on the grid.
     func tile(_ awardID: String) -> Tile? {
         tiles.lazy.flatMap(\.tiles).first { $0.id == awardID }

@@ -90,18 +90,28 @@ private struct StageGrid: View {
     let show: AwardShow
     let serverName: String
     let update: (_ change: (inout ShowSession) -> Void) -> Void
+    @State private var hoveredColumn: Award.Column?
 
     var body: some View {
         VStack(spacing: 28) {
-            Text("🏆 \(serverName) Awards")
-                .font(.system(size: 56, weight: .heavy))
+            VStack(spacing: 6) {
+                Text("🏆 \(serverName) Awards")
+                    .font(.system(size: 56, weight: .heavy))
+                Text(show.progress)
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .contentTransition(.numericText())
+            }
             HStack(alignment: .top, spacing: 16) {
                 ForEach(show.tiles) { column in
+                    let hovered = hoveredColumn == column.column
                     VStack(spacing: 12) {
                         Text(column.column.title)
                             .font(.system(size: 22, weight: .bold))
                             .textCase(.uppercase)
                             .foregroundStyle(column.column.color)
+                            .brightness(hovered ? 0.3 : 0)
+                            .shadow(color: column.column.color.opacity(hovered ? 0.9 : 0), radius: 10)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .frame(height: 32)
@@ -115,6 +125,19 @@ private struct StageGrid: View {
                                 }
                         }
                     }
+                    // A soft glow in the column's colour behind the column under the mouse.
+                    .background {
+                        RoundedRectangle(cornerRadius: 24)
+                            .fill(column.column.color.opacity(0.18))
+                            .padding(-10)
+                            .blur(radius: 22)
+                            .opacity(hovered ? 1 : 0)
+                    }
+                    .onHover { inside in
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            if inside { hoveredColumn = column.column } else if hovered { hoveredColumn = nil }
+                        }
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
@@ -126,6 +149,7 @@ private struct StageGrid: View {
 private struct StageTile: View {
     let tile: AwardShow.Tile
     let color: Color
+    @State private var hovering = false
 
     var body: some View {
         VStack(spacing: 4) {
@@ -157,11 +181,24 @@ private struct StageTile: View {
         .background(background, in: .rect(cornerRadius: 14))
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(tile.state == .predicting ? .yellow : color.opacity(0.5), lineWidth: tile.state == .predicting ? 4 : 1.5)
+                .strokeBorder(tile.state == .predicting ? .yellow : color.opacity(hovering ? 0.95 : 0.5),
+                              lineWidth: tile.state == .predicting ? 4 : hovering ? 2.5 : 1.5)
         }
+        // Played tiles fade back so the ones still to come stand out; hovering brings one back up.
+        .saturation(faded ? 0.3 : 1)
+        .opacity(faded ? 0.55 : 1)
         .shadow(color: tile.state == .predicting ? .yellow.opacity(0.6) : .clear, radius: 16)
+        .shadow(color: color.opacity(hovering ? 0.55 : 0), radius: 18, y: 6)
+        .scaleEffect(hovering ? 1.05 : 1)
+        .zIndex(hovering ? 1 : 0)
         .contentShape(.rect)
+        .onHover { inside in
+            withAnimation(.spring(duration: 0.3, bounce: 0.3)) { hovering = inside }
+        }
+        .pointerStyle(.link)
     }
+
+    private var faded: Bool { tile.state == .revealed && !hovering }
 
     private var background: some ShapeStyle {
         switch tile.state {
@@ -178,6 +215,24 @@ private struct StageAward: View {
     let tile: AwardShow.Tile
     let show: AwardShow
     let update: (_ change: (inout ShowSession) -> Void) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far the reveal has played. An award that's already revealed when it comes on screen starts fully shown.
+    @State private var phase: RevealPhase
+    /// Bumped on each reveal (and each reset) so the reveal sequence restarts or cancels.
+    @State private var revealRun = 0
+    @State private var confettiStart: Date?
+
+    /// The reveal's beats: a dimmed drumroll, the winners, the runners-up one by one, then who called it.
+    private enum RevealPhase: Comparable {
+        case drumroll, winners, runnersUp(Int), guessers
+    }
+
+    init(tile: AwardShow.Tile, show: AwardShow, update: @escaping (_ change: (inout ShowSession) -> Void) -> Void) {
+        self.tile = tile
+        self.show = show
+        self.update = update
+        _phase = State(initialValue: tile.state == .revealed ? .guessers : .drumroll)
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -189,11 +244,11 @@ private struct StageAward: View {
                 .font(.system(size: 36))
                 .foregroundStyle(.white.opacity(0.7))
             Spacer(minLength: 8)
-            if tile.state == .revealed {
-                reveal
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-            } else {
+            if tile.state != .revealed {
                 predictions
+            } else if phase > .drumroll {
+                reveal
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
             }
             Spacer(minLength: 8)
             HStack {
@@ -205,6 +260,62 @@ private struct StageAward: View {
             }
         }
         .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if tile.state == .revealed, phase == .drumroll {
+                drumroll.transition(.opacity)
+            }
+        }
+        .overlay {
+            if let confettiStart, !reduceMotion {
+                Confetti(start: confettiStart)
+            }
+        }
+        .onChange(of: tile.state) { old, new in
+            if new != .revealed {
+                phase = .drumroll
+                confettiStart = nil
+            }
+            if new != .revealed || old == .predicting { revealRun += 1 }
+        }
+        .task(id: revealRun) {
+            guard tile.state == .revealed, phase == .drumroll else { return }
+            try? await playReveal()
+        }
+    }
+
+    private var drumroll: some View {
+        ZStack {
+            Color.black.opacity(0.65)
+            Text("And it goes to…")
+                .font(.system(size: 72, weight: .heavy))
+                .phaseAnimator([false, true]) { text, pulse in
+                    text.scaleEffect(pulse && !reduceMotion ? 1.05 : 1).opacity(pulse ? 1 : 0.6)
+                } animation: { _ in .easeInOut(duration: 0.3) }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Plays the reveal's beats in order. Throws when cancelled (the view left, or the award was run again).
+    private func playReveal() async throws {
+        try await Task.sleep(for: .seconds(1.3))
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.6)) { phase = .guessers }
+            return
+        }
+        withAnimation(.spring(duration: 0.6, bounce: 0.45)) {
+            phase = .winners
+            confettiStart = .now
+        }
+        try await Task.sleep(for: .seconds(0.9))
+        for index in show.runnersUp(for: tile.id).indices {
+            withAnimation(.spring(duration: 0.5, bounce: 0.25)) { phase = .runnersUp(index + 1) }
+            try await Task.sleep(for: .seconds(0.3))
+        }
+        try await Task.sleep(for: .seconds(0.3))
+        withAnimation(.easeOut(duration: 0.5)) { phase = .guessers }
+        try await Task.sleep(for: .seconds(Confetti.duration))
+        confettiStart = nil
     }
 
     private var predictions: some View {
@@ -238,8 +349,11 @@ private struct StageAward: View {
             let runnersUp = show.runnersUp(for: tile.id)
             if !runnersUp.isEmpty {
                 HStack(alignment: .top, spacing: 48) {
-                    ForEach(runnersUp) { entry in
+                    ForEach(Array(runnersUp.enumerated()), id: \.element.id) { index, entry in
+                        let shown = phase >= .runnersUp(index + 1)
                         StagePerson(entry: entry, size: 90, nameSize: 24, highlight: false)
+                            .opacity(shown ? 1 : 0)
+                            .offset(x: shown || reduceMotion ? 0 : 80)
                     }
                 }
                 .opacity(0.85)
@@ -247,7 +361,53 @@ private struct StageAward: View {
             Text(tile.guessersLine)
                 .font(.system(size: 32, weight: .semibold))
                 .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.6) : .green)
+                .opacity(phase == .guessers ? 1 : 0)
+                .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
         }
+    }
+}
+
+/// A one-shot burst of confetti from behind the winners, drawn in a Canvas. Each piece flies out, slows,
+/// falls and flutters, then the whole burst fades out by `duration`.
+private struct Confetti: View {
+    let start: Date
+    static let duration: TimeInterval = 4
+
+    private struct Piece {
+        var angle = Double.random(in: -.pi * 0.85 ... -.pi * 0.15)
+        var speed = Double.random(in: 900...2200)
+        var spin = Double.random(in: -8...8)
+        var flutter = Double.random(in: 4...12)
+        var size = CGSize(width: .random(in: 10...20), height: .random(in: 6...11))
+        var color = [Color.yellow, .pink, .orange, .mint, .cyan, .purple, .white].randomElement()!
+    }
+
+    private static let pieces = (0..<160).map { _ in Piece() }
+    /// Air drag and gravity, in stage points per second.
+    private static let drag = 1.6, gravity = 900.0
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            let time = context.date.timeIntervalSince(start)
+            Canvas { canvas, size in
+                guard time < Self.duration else { return }
+                let origin = CGPoint(x: size.width / 2, y: size.height * 0.55)
+                // Linear drag: the burst slows quickly, then settles into a steady fall.
+                let slowed = (1 - exp(-Self.drag * time)) / Self.drag
+                let fall = Self.gravity / Self.drag * (time - slowed)
+                canvas.opacity = min(1, (Self.duration - time) / 1.2)
+                for piece in Self.pieces {
+                    var context = canvas
+                    context.translateBy(x: origin.x + cos(piece.angle) * piece.speed * slowed,
+                                        y: origin.y + sin(piece.angle) * piece.speed * slowed + fall)
+                    context.rotate(by: .radians(piece.spin * time))
+                    context.scaleBy(x: cos(piece.flutter * time), y: 1)
+                    context.fill(Path(CGRect(origin: CGPoint(x: -piece.size.width / 2, y: -piece.size.height / 2), size: piece.size)),
+                                 with: .color(piece.color))
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -413,6 +573,17 @@ extension Award.Column {
 #Preview("Scoreboard") {
     var session = StagePreviewData.session(revealing: "yapper")
     session.startFinale()
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Grid mid-show") {
+    var session = StagePreviewData.session(revealing: "yapper")
+    for id in ["novelist", "night_owl", "crowd_pleaser", "meme_lord", "gif", "duo", "few_words"] {
+        session.select(id)
+        session.reveal()
+    }
+    session.backToGrid()
     return StageContent(session: session, serverName: "The Group Chat")
         .frame(width: 1920, height: 1080)
 }

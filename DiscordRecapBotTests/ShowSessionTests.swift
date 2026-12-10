@@ -37,6 +37,33 @@ struct ShowSessionTests {
         #expect(show.runnersUp(for: "nope").isEmpty)
     }
 
+    @Test func progressCountsRevealedTilesOnTheGrid() {
+        var session = session()
+        let ids = session.show.tiles.flatMap(\.tiles).map(\.id)
+        #expect(ids.count == 5)
+        #expect(session.show.progress == "5 awards tonight")
+        session.select("yapper")
+        #expect(session.show.progress == "5 awards tonight", "a predicting tile isn't revealed yet")
+        session.reveal()
+        #expect(session.show.progress == "1 of 5 awards revealed")
+        for id in ids {
+            session.select(id)
+            session.reveal()
+            session.backToGrid()
+        }
+        #expect(session.show.progress == "All 5 awards revealed")
+    }
+
+    @Test func progressWithOneAwardIsSingular() {
+        let show = AwardShow(boards: [game.board("weekend", [("bob", 7), ("alice", 2)])], afterHoursBoards: [],
+                             users: game.users, hidden: [], hostID: "host")
+        var session = ShowSession(show: show, haikus: [])
+        #expect(session.show.progress == "1 award tonight")
+        session.select("weekend")
+        session.reveal()
+        #expect(session.show.progress == "The award is revealed")
+    }
+
     @Test func aTileCanBeLookedUpAndNamesResolved() {
         let show = game.show()
         #expect(show.tile("yapper")?.award.name == "Certified Yapper")

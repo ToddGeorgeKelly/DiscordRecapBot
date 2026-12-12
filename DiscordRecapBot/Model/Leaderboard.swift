@@ -13,6 +13,8 @@ nonisolated struct Leaderboard: Identifiable, Hashable, Sendable {
         case houseRules = "House Rules"
         /// NSFW-channel boards behind the 🔞 After Hours awards. Kept out of Raw Stats.
         case afterHours = "After Hours"
+        /// Server Mosts: the server's favorite emoji, games, chats, sites, and so on. Kept out of Raw Stats.
+        case mosts = "Server Mosts"
     }
 
     struct Entry: Identifiable, Hashable, Sendable {

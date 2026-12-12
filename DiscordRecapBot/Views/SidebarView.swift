@@ -224,6 +224,7 @@ struct SidebarView: View {
         case .server: "server.rack"
         case .houseRules: "wand.and.stars"
         case .afterHours: "moon.stars"
+        case .mosts: "trophy"
         }
     }
 }

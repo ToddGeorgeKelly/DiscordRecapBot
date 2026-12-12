@@ -25,10 +25,10 @@ nonisolated struct ServerScanner: Sendable {
 
         // Members (needs the Server Members intent; without it we fall back to message authors).
         if let members = try? await client.members(guildID: archive.guildID) {
-            for member in members {
-                archive.users[member.user.id] = ArchivedUser(member)
-            }
-            archive.memberIDs = Set(members.map(\.user.id))
+            Self.record(members, in: &archive)
+        }
+        if let roles = try? await client.roles(guildID: archive.guildID) {
+            Self.record(roles, in: &archive)
         }
 
         let channels = try await allReadableChannels(archive: archive)
@@ -115,6 +115,33 @@ nonisolated struct ServerScanner: Sendable {
             // The stream only ends early when this task is cancelled.
             if !running.isEmpty { throw CancellationError() }
         }
+    }
+
+    /// Re-reads the server's roles and who holds them, plus the member list, without touching any messages.
+    /// Unlike a scan, this fails if members can't be listed: without them nobody's roles are known.
+    func refreshRoles(in archive: inout ServerArchive) async throws {
+        let roles = try await client.roles(guildID: archive.guildID)
+        let members = try await client.members(guildID: archive.guildID)
+        Self.record(roles, in: &archive)
+        Self.record(members, in: &archive)
+        archive.lastUpdated = Date()
+    }
+
+    /// Saves who's in the server, their profiles, and the roles they hold.
+    private static func record(_ members: [DiscordMember], in archive: inout ServerArchive) {
+        for member in members {
+            archive.users[member.user.id] = ArchivedUser(member)
+        }
+        archive.memberIDs = Set(members.map(\.user.id))
+        archive.memberRoleIDs = Dictionary(members.map { ($0.user.id, $0.roles ?? []) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Saves the roles people can be given, highest first: not @everyone (whose ID is the guild's) or a bot's own role.
+    private static func record(_ roles: [DiscordRole], in archive: inout ServerArchive) {
+        archive.roles = roles
+            .filter { $0.id != archive.guildID && !$0.managed }
+            .sorted { ($0.position, $1.id) > ($1.position, $0.id) }
+            .map { ArchivedRole(id: $0.id, name: $0.name, color: $0.color, position: $0.position) }
     }
 
     // MARK: One channel

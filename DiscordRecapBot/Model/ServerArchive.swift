@@ -15,6 +15,10 @@ nonisolated struct ServerArchive: Codable, Sendable {
     var lastUpdated = Date()
     /// Who was in the server at the last scan that could list members; nil if no scan could (or the archive predates this).
     var memberIDs: Set<String>?
+    /// The server's own roles, highest first (no @everyone or bot roles). Nil until a scan or role refresh records them.
+    var roles: [ArchivedRole]?
+    /// Each member's role IDs, from the same member list as `memberIDs`. Nil until recorded.
+    var memberRoleIDs: [String: [String]]?
 
     /// People seen in the archive who have since left, been kicked, or been banned. Empty when membership is unknown.
     var formerMemberIDs: Set<String> {
@@ -27,6 +31,14 @@ nonisolated struct ServerArchive: Codable, Sendable {
     func nsfwChannelIDs(override: Set<String>?) -> Set<String> {
         override ?? Set(channels.filter(\.isNSFW).map(\.id))
     }
+}
+
+/// A server role, e.g. one per game. `color` is Discord's RGB integer (0 means no color).
+nonisolated struct ArchivedRole: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var color: Int
+    var position: Int
 }
 
 nonisolated struct ArchivedUser: Codable, Hashable, Sendable {

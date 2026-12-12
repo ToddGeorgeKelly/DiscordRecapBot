@@ -76,6 +76,11 @@ nonisolated final class DiscordClient: Sendable {
         }
     }
 
+    /// Every role in the server, including @everyone (whose ID is the guild's).
+    func roles(guildID: String) async throws -> [DiscordRole] {
+        try await get("guilds/\(guildID)/roles")
+    }
+
     func members(guildID: String) async throws -> [DiscordMember] {
         var members: [DiscordMember] = []
         var after = "0"

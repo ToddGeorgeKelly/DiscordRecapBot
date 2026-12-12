@@ -23,6 +23,17 @@ nonisolated struct DiscordMember: Decodable, Sendable {
     var nick: String?
     /// The member's server-specific avatar hash, if they set one.
     var avatar: String?
+    /// IDs of the roles they hold, not including @everyone.
+    var roles: [String]?
+}
+
+nonisolated struct DiscordRole: Decodable, Sendable {
+    var id: String
+    var name: String
+    var color: Int
+    var position: Int
+    /// Created by an integration, like a bot's own role. People can't be given these.
+    var managed: Bool
 }
 
 nonisolated struct DiscordChannel: Decodable, Sendable {

@@ -99,6 +99,35 @@ nonisolated struct ArchiveStore: Sendable {
         }
     }
 
+    /// Role IDs the host marked as games for Server Mosts, one per line on disk. Empty when none are picked.
+    func gameRoleIDs(guildID: String) -> Set<String> {
+        readIDs(at: directory.appending(path: "\(guildID)-game-roles.txt"))
+    }
+
+    func saveGameRoleIDs(_ roleIDs: Set<String>, guildID: String) throws {
+        try saveIDs(roleIDs, at: directory.appending(path: "\(guildID)-game-roles.txt"))
+    }
+
+    /// Channel IDs left out of Server Mosts' Busiest chats, one per line on disk. Empty when nothing is excluded.
+    func mostsExcludedChannelIDs(guildID: String) -> Set<String> {
+        readIDs(at: directory.appending(path: "\(guildID)-mosts-excluded-channels.txt"))
+    }
+
+    func saveMostsExcludedChannelIDs(_ channelIDs: Set<String>, guildID: String) throws {
+        try saveIDs(channelIDs, at: directory.appending(path: "\(guildID)-mosts-excluded-channels.txt"))
+    }
+
+    /// A set of IDs saved one per line. Empty when the file is missing.
+    private func readIDs(at file: URL) -> Set<String> {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").map(String.init))
+    }
+
+    private func saveIDs(_ ids: Set<String>, at file: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try ids.sorted().joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+
     private func awardSettingsURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-awards.json")
     }

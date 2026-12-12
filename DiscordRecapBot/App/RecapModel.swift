@@ -26,6 +26,14 @@ nonisolated struct ServerResults: Sendable {
     private(set) var customAwards = CustomAwardSettings()
     /// Boards behind the custom awards, before omitting people. Part of `boards`, so they show in Raw Stats.
     private var allCustomBoards: [Leaderboard] = []
+    /// Server Mosts' message counts, read once; the host's picks below only re-rank them.
+    private let mostsCounts: ServerMosts.Counts
+    /// The server's favorites: emoji, games, chats, days, sites, GIFs, and words.
+    private(set) var serverMosts = ServerMosts()
+    /// Role IDs the host marked as games, for Server Mosts' game stats.
+    private(set) var gameRoleIDs: Set<String> = []
+    /// Channels left out of Server Mosts' Busiest chats.
+    private(set) var mostsExcludedChannelIDs: Set<String> = []
 
     /// Built-in awards as renamed, then custom awards.
     var awards: [Award] { customAwards.mainAwards }
@@ -33,8 +41,12 @@ nonisolated struct ServerResults: Sendable {
     var afterHoursAwards: [Award] { customAwards.afterHoursAwards }
 
     init(archive: ServerArchive, omitted: Set<String>, omitsFormerMembers: Bool = false, nsfwOverride: Set<String>?,
-         awardSettings: AwardSettings = AwardSettings(), customAwards: CustomAwardSettings = CustomAwardSettings()) {
+         awardSettings: AwardSettings = AwardSettings(), customAwards: CustomAwardSettings = CustomAwardSettings(),
+         gameRoleIDs: Set<String> = [], mostsExcludedChannelIDs: Set<String> = []) {
         self.archive = archive
+        mostsCounts = ServerMosts.Counts(archive: archive, timeZone: .current)
+        self.gameRoleIDs = gameRoleIDs
+        self.mostsExcludedChannelIDs = mostsExcludedChannelIDs
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
         self.omitted = omitted
@@ -43,6 +55,7 @@ nonisolated struct ServerResults: Sendable {
         self.customAwards = customAwards
         allCustomBoards = CustomAwardStats.boards(for: archive, awards: customAwards.awards)
         setNSFWChannels(nsfwOverride)
+        recountMosts()
     }
 
     /// Whether an award is shown, judged on the boards after omitting people.
@@ -108,6 +121,22 @@ nonisolated struct ServerResults: Sendable {
         setOmitted(omitted)
     }
 
+    /// Re-ranks Server Mosts with these game roles. Doesn't reread messages.
+    mutating func setGameRoles(_ roleIDs: Set<String>) {
+        gameRoleIDs = roleIDs
+        recountMosts()
+    }
+
+    /// Re-ranks Server Mosts' Busiest chats without these channels. Doesn't reread messages.
+    mutating func setMostsExcludedChannels(_ channelIDs: Set<String>) {
+        mostsExcludedChannelIDs = channelIDs
+        recountMosts()
+    }
+
+    private mutating func recountMosts() {
+        serverMosts = ServerMosts(counts: mostsCounts, gameRoleIDs: gameRoleIDs, excludedChannelIDs: mostsExcludedChannelIDs)
+    }
+
     /// Reads a saved server and builds its results with its saved settings. nil when it has no archive.
     @concurrent static func load(guildID: String, from store: ArchiveStore) async throws -> ServerResults? {
         guard let archive = try store.load(guildID: guildID) else { return nil }
@@ -124,7 +153,9 @@ nonisolated struct ServerResults: Sendable {
                   omitsFormerMembers: store.omitsFormerMembers(guildID: archive.guildID),
                   nsfwOverride: store.nsfwOverride(guildID: archive.guildID),
                   awardSettings: store.awardSettings(guildID: archive.guildID),
-                  customAwards: store.customAwards(guildID: archive.guildID))
+                  customAwards: store.customAwards(guildID: archive.guildID),
+                  gameRoleIDs: store.gameRoleIDs(guildID: archive.guildID),
+                  mostsExcludedChannelIDs: store.mostsExcludedChannelIDs(guildID: archive.guildID))
     }
 
     /// Reapplies any settings the host saved while these results were being built. Doesn't recompute the main leaderboards.
@@ -137,6 +168,10 @@ nonisolated struct ServerResults: Sendable {
         if results.omitted != omitted { results.setOmitted(omitted) }
         let nsfwOverride = store.nsfwOverride(guildID: guildID)
         if results.nsfwOverride != nsfwOverride { results.setNSFWChannels(nsfwOverride) }
+        let gameRoleIDs = store.gameRoleIDs(guildID: guildID)
+        if results.gameRoleIDs != gameRoleIDs { results.setGameRoles(gameRoleIDs) }
+        let mostsExcluded = store.mostsExcludedChannelIDs(guildID: guildID)
+        if results.mostsExcludedChannelIDs != mostsExcluded { results.setMostsExcludedChannels(mostsExcluded) }
         results.setAwardSettings(store.awardSettings(guildID: guildID))
         results.setCustomAwards(store.customAwards(guildID: guildID))
         return results
@@ -294,6 +329,66 @@ final class RecapModel {
         } catch {
             errorMessage = "Couldn't save the NSFW channels: \(error.localizedDescription)"
         }
+    }
+
+    /// Saves which roles are games for this server's Server Mosts and re-ranks them right away.
+    func setGameRoles(_ roleIDs: Set<String>, guildID: String) {
+        results[guildID]?.setGameRoles(roleIDs)
+        do {
+            try store.saveGameRoleIDs(roleIDs, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the game roles: \(error.localizedDescription)"
+        }
+    }
+
+    /// Saves which channels are left out of this server's Busiest chats and re-ranks them right away.
+    func setMostsExcludedChannels(_ channelIDs: Set<String>, guildID: String) {
+        results[guildID]?.setMostsExcludedChannels(channelIDs)
+        do {
+            try store.saveMostsExcludedChannelIDs(channelIDs, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the excluded chats: \(error.localizedDescription)"
+        }
+    }
+
+    /// Servers whose roles are being re-read from Discord.
+    private(set) var refreshingRoles: Set<String> = []
+
+    /// Re-reads a saved server's roles and members from Discord without rescanning messages, then saves and rebuilds
+    /// its results. Needs the bot token. Skipped while that server is scanning or already refreshing.
+    func refreshRoles(guildID: String) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            errorMessage = "Connect with the bot token first to refresh roles."
+            return
+        }
+        guard let archive = results[guildID]?.archive, !refreshingRoles.contains(guildID),
+              !(isScanning && selectedGuildID == guildID) else { return }
+        refreshingRoles.insert(guildID)
+        let store = store
+        Task {
+            defer { refreshingRoles.remove(guildID) }
+            do {
+                let refreshed = try await Self.refreshedRoles(of: archive, token: token, store: store)
+                // A scan that finished meanwhile has newer messages; its rebuild wins.
+                guard results[guildID]?.archive.lastUpdated == archive.lastUpdated,
+                      let ticket = loads.start(guildID, replacing: true) else { return }
+                let built = await ServerResults.build(refreshed, store: store)
+                guard loads.finish(ticket, guildID: guildID) else { return }
+                results[guildID] = built.catchingUp(with: store)
+            } catch {
+                errorMessage = "Couldn't refresh the roles: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Fetches roles and members into the archive and saves it, off the main actor (big archives take a while to write).
+    @concurrent private static func refreshedRoles(of archive: ServerArchive, token: String,
+                                                   store: ArchiveStore) async throws -> ServerArchive {
+        var archive = archive
+        try await ServerScanner(client: DiscordClient(token: token)).refreshRoles(in: &archive)
+        try store.save(archive)
+        return archive
     }
 
     /// Saves which awards are cut or forced for this server and applies it right away.

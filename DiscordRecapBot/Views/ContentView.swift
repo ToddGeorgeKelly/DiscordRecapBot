@@ -20,7 +20,7 @@ struct ContentView: View {
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .omitted, .manageAwards, .customAwards, .awardShow, .nsfwChannels, .haikus, nil: nil
+        case .omitted, .manageAwards, .customAwards, .awardShow, .nsfwChannels, .serverMosts, .gameRoles, .haikus, nil: nil
         }
     }
 
@@ -52,6 +52,20 @@ struct ContentView: View {
                 NSFWChannelsView(channels: results.archive.channels, selected: results.nsfwChannelIDs,
                                  isOverridden: results.nsfwOverride != nil) {
                     model.setNSFWChannels($0, guildID: guildID)
+                }
+            } else if selection?.page == .serverMosts, let results, let guildID = selection?.guildID {
+                ServerMostsView(mosts: results.serverMosts,
+                                gamesNotice: GamesNotice(roles: results.archive.roles, gameRoleIDs: results.gameRoleIDs),
+                                isRefreshingRoles: model.refreshingRoles.contains(guildID),
+                                channels: results.archive.channels, excludedChannelIDs: results.mostsExcludedChannelIDs,
+                                onRefreshRoles: { model.refreshRoles(guildID: guildID) },
+                                onShowGameRoles: { selection = SidebarItem(guildID: guildID, page: .gameRoles) },
+                                onExcludeChannels: { model.setMostsExcludedChannels($0, guildID: guildID) })
+            } else if selection?.page == .gameRoles, let results, let guildID = selection?.guildID {
+                GameRolesView(rows: GameRoleRow.rows(in: results.archive), hasRoles: results.archive.roles != nil,
+                              selected: results.gameRoleIDs, isRefreshing: model.refreshingRoles.contains(guildID),
+                              onRefresh: { model.refreshRoles(guildID: guildID) }) {
+                    model.setGameRoles($0, guildID: guildID)
                 }
             } else if selection?.page == .haikus, let results {
                 HaikuListView(haikus: results.haikus)

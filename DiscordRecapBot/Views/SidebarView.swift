@@ -9,6 +9,8 @@ struct SidebarItem: Hashable {
         case customAwards
         case awardShow
         case nsfwChannels
+        case serverMosts
+        case gameRoles
         case award(Award.ID)
         case haikus
         case board(Leaderboard.ID)
@@ -113,6 +115,10 @@ struct SidebarView: View {
             .tag(SidebarItem(guildID: guildID, page: .customAwards))
         Label("Award show", systemImage: "sparkles.tv")
             .tag(SidebarItem(guildID: guildID, page: .awardShow))
+        Label("Server Mosts (\(results.serverMosts.stats.count))", systemImage: "trophy")
+            .tag(SidebarItem(guildID: guildID, page: .serverMosts))
+        Label("Game roles (\(results.gameRoleIDs.count))", systemImage: "gamecontroller")
+            .tag(SidebarItem(guildID: guildID, page: .gameRoles))
         group("Awards", guildID: guildID, openByDefault: true) {
             awardRows(results.shownAwards(results.awards), boards: results.boards, guildID: guildID)
         }

@@ -23,6 +23,21 @@ nonisolated struct MostsCard: Hashable, Sendable {
 }
 
 nonisolated extension ServerMosts.Stat {
+    /// The stat's emoji on its show tile.
+    var emoji: String {
+        switch self {
+        case .mostUsedEmoji: "😀"
+        case .popularGames: "🎮"
+        case .pingedGames: "📣"
+        case .busiestChats: "💬"
+        case .busiestDay: "📅"
+        case .busiestMonth: "🗓️"
+        case .topSites: "🔗"
+        case .topGIFs: "🎞️"
+        case .topWords: "📝"
+        }
+    }
+
     /// A value with this stat's unit, e.g. "1 member" or "1,204 messages".
     func valueLabel(_ value: Double) -> String {
         let (one, many) = switch self {

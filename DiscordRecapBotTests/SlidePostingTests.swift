@@ -287,4 +287,47 @@ struct SlidePostingTests {
         #expect(queue.prompt == nil)
         #expect(queue.takeReady() == nil)
     }
+
+    // MARK: Server Mosts
+
+    func mostsSession() -> ShowSession {
+        ShowSession(show: game.show(mosts: game.twoMosts), haikus: [])
+    }
+
+    @Test func openingAServerMostsTilePostsOnlyItsReveal() {
+        var session = mostsSession()
+        #expect(slides(&session) { $0.select("mosts-busiestDay") } == [.awardRevealed("mosts-busiestDay")])
+        #expect(slides(&session) { $0.backToGrid() } == [])
+        #expect(slides(&session) { $0.select("mosts-busiestDay") } == [], "zooming back in isn't a new slide")
+        #expect(slides(&session) { $0.runAgain("mosts-busiestDay") } == [], "it's still up on stage")
+        session.backToGrid()
+        session.runAgain("mosts-busiestDay")
+        #expect(slides(&session) { $0.select("mosts-busiestDay") } == [.awardRevealed("mosts-busiestDay")])
+    }
+
+    @Test func aServerMostsPostDescribesItsSlide() {
+        var session = mostsSession()
+        session.select("mosts-busiestDay")
+        let post = SlidePost(id: 0, slide: .awardRevealed("mosts-busiestDay"), session: session, channelID: "c1", channelName: "general")
+        #expect(post.title == "the “Busiest day” slide")
+        #expect(post.prompt == "Post the “Busiest day” slide to #general?")
+        #expect(post.filename == "mosts-busiestDay.png")
+        #expect(post.content == "\(ServerMosts.Stat.busiestDay.emoji) **Busiest day**: **2026-03-03** (900 messages)")
+        #expect(Slide.awardRevealed("mosts-busiestDay").settle == .seconds(1), "no drumroll to wait out")
+        #expect(Slide.awardRevealed("yapper").settle == .seconds(8))
+    }
+
+    @Test func aServerMostsRevealIsOfferedAgainAfterARunAgainAndLeavesTheScoreboardAlone() {
+        var queue = SlideQueue()
+        add(.scoreboard, to: &queue)
+        queue.decide(.skip)
+        add(.awardRevealed("mosts-topWords"), to: &queue)
+        queue.decide(.skip)
+        // There's no announcement to mark a new round, so each reveal is new.
+        add(.awardRevealed("mosts-topWords"), to: &queue)
+        #expect(queue.prompt?.slide == .awardRevealed("mosts-topWords"))
+        queue.decide(.skip)
+        add(.scoreboard, to: &queue)
+        #expect(queue.prompt == nil, "nobody scored, so the scoreboard hasn't changed")
+    }
 }

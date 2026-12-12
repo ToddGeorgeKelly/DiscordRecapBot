@@ -33,6 +33,10 @@ nonisolated enum Slide: Hashable, Sendable {
         if let awardID = after.show.predicting, before.show.predicting != awardID {
             slides.append(.awardOpened(awardID))
         }
+        // A Server Mosts tile is never predicting: it's revealed the moment it's opened.
+        if let tile = after.currentTile, tile.isMosts, tile.state == .revealed, before.show.tile(tile.id)?.state != .revealed {
+            slides.append(.awardRevealed(tile.id))
+        }
         if after.screen != before.screen {
             if let haiku = after.currentHaiku {
                 slides.append(.haiku(haiku.id))
@@ -52,10 +56,10 @@ nonisolated enum Slide: Hashable, Sendable {
     }
 
     /// How long to let the live stage finish animating before drawing this slide, so the render doesn't stutter it.
-    /// A reveal plays a drumroll, the winners, the runners-up, and confetti.
+    /// A reveal plays a drumroll, the winners, the runners-up, and confetti; a Server Mosts reveal just appears.
     var settle: Duration {
         switch self {
-        case .awardRevealed: .seconds(8)
+        case .awardRevealed(let id): AwardShow.isMostsID(id) ? .seconds(1) : .seconds(8)
         case .awardOpened, .haiku, .scoreboard: .seconds(1)
         }
     }
@@ -81,6 +85,7 @@ nonisolated struct SlidePost: Identifiable, Sendable {
     var title: String {
         switch slide {
         case .awardOpened: "the “\(tile?.award.name ?? "award")” announcement slide"
+        case .awardRevealed where tile?.isMosts == true: "the “\(tile?.award.name ?? "award")” slide"
         case .awardRevealed: "the “\(tile?.award.name ?? "award")” winner slide"
         case .haiku: "\(haiku?.author ?? "A")’s haiku slide"
         case .scoreboard: "the final scoreboard slide"
@@ -93,6 +98,7 @@ nonisolated struct SlidePost: Identifiable, Sendable {
     var filename: String {
         switch slide {
         case .awardOpened(let id): "\(id)-announcement.png"
+        case .awardRevealed(let id) where AwardShow.isMostsID(id): "\(id).png"
         case .awardRevealed(let id): "\(id)-winner.png"
         case .haiku(let id): "haiku-\(id).png"
         case .scoreboard: "scoreboard.png"
@@ -107,6 +113,10 @@ nonisolated struct SlidePost: Identifiable, Sendable {
             return "\(tile.award.emoji) **\(tile.award.name)** — \(tile.award.goesTo). Who's taking it home? Post your prediction!"
         case .awardRevealed:
             guard let tile else { return "" }
+            if let card = tile.mosts {
+                let value = card.stat?.valueLabel(card.top.value) ?? AwardShow.format(card.top.value)
+                return "\(tile.award.emoji) **\(tile.award.name)**: **\(card.top.label)** (\(value))"
+            }
             let winners = tile.winners.map(\.label).formatted(.list(type: .and))
             return "\(tile.award.emoji) **\(tile.award.name)** goes to **\(winners)**!\n\(tile.guessersLine)"
         case .haiku:
@@ -148,6 +158,10 @@ nonisolated struct SlideQueue: Sendable {
         case .awardOpened(let id) where offered.contains(.awardRevealed(id)):
             // Run again after its reveal: a fresh round.
             offered.subtract([.awardOpened(id), .awardRevealed(id)])
+        case .awardRevealed(let id) where AwardShow.isMostsID(id):
+            // A Server Mosts tile has no announcement to start a new round, and a slide only comes up when it's
+            // revealed afresh, so each one is new. No votes, so the scoreboard hasn't changed.
+            offered.remove(slide)
         case .awardRevealed(let id):
             // An announcement nobody answered, or one held by a pause, is pointless now, and the scoreboard has changed.
             waiting.removeAll { $0.slide == .awardOpened(id) }

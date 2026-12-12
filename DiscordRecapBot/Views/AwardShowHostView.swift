@@ -100,7 +100,9 @@ struct AwardShowHostView: View {
                 predictionsSection(session)
             }
 
-            Section("Awards") {
+            Section {
+                Toggle("Show the Server Mosts column", isOn: Binding(get: { session.show.includesServerMosts },
+                                                                    set: { on in update { $0.setIncludesServerMosts(on) } }))
                 ForEach(session.show.tiles) { column in
                     DisclosureGroup("\(column.column.title) (\(column.tiles.count { $0.state == .revealed }) of \(column.tiles.count) done)") {
                         ForEach(column.tiles) { tile in
@@ -108,6 +110,10 @@ struct AwardShowHostView: View {
                         }
                     }
                 }
+            } header: {
+                Text("Awards")
+            } footer: {
+                Text("Columns with only one or two awards tonight go in Other. Server Mosts tiles skip predictions: opening one shows its top pick right away.")
             }
 
             Section {
@@ -297,7 +303,8 @@ struct AwardShowHostView: View {
                 Text("Taking predictions").foregroundStyle(.orange)
                 Button("Show") { update { $0.select(tile.id) } }
             case .revealed:
-                Text(tile.winners.map(\.label).formatted(.list(type: .and))).foregroundStyle(.secondary)
+                Text(twemoji: tile.mosts?.top.label ?? tile.winners.map(\.label).formatted(.list(type: .and)))
+                    .foregroundStyle(.secondary)
                 Button("Show") { update { $0.select(tile.id) } }
                 Button("Run Again") { update { $0.runAgain(tile.id) } }
             }

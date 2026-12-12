@@ -63,6 +63,13 @@ nonisolated struct ShowSession: Sendable {
         if screen == .award(awardID) { show.open(awardID) }
     }
 
+    /// Shows or leaves out the Server Mosts column. Leaving it out while one of its tiles is on stage goes back to the grid.
+    /// Revealed Mosts tiles stay revealed for when the column comes back.
+    mutating func setIncludesServerMosts(_ includes: Bool) {
+        show.includesServerMosts = includes
+        if case .award(let id) = screen, show.tile(id) == nil { screen = .grid }
+    }
+
     /// The stage's Space key: reveal, then back to the grid; in the finale, the next slide.
     mutating func advance() {
         switch screen {

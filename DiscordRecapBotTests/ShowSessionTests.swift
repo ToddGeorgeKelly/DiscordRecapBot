@@ -365,6 +365,65 @@ struct ShowSessionTests {
         let results = ServerResults(archive: server, omitted: [], nsfwOverride: nil)
         let show = results.makeShow(hostID: "")
         #expect(show.includesAfterHours)
-        #expect(show.tiles.last?.column == .afterHours)
+        #expect(show.tiles.last?.column == .award(.afterHours))
+    }
+
+    // MARK: Server Mosts
+
+    func mostsSession() -> ShowSession {
+        ShowSession(show: game.show(mosts: game.twoMosts), haikus: [])
+    }
+
+    @Test func selectingAServerMostsTileGoesStraightToItsReveal() {
+        var session = mostsSession()
+        do { let result = session.select("mosts-busiestDay"); #expect(result) }
+        #expect(session.screen == .award("mosts-busiestDay"))
+        #expect(session.currentTile?.state == .revealed)
+        #expect(session.show.predicting == nil)
+        #expect(session.status == "\(ServerMosts.Stat.busiestDay.emoji) Busiest day: revealed")
+        session.advance()
+        #expect(session.screen == .grid)
+        #expect(session.show.progress == "1 of 7 awards revealed")
+    }
+
+    @Test func serverMostsRevealsAloneDontMakeAScoreboard() {
+        var session = mostsSession()
+        session.select("mosts-busiestDay")
+        session.backToGrid()
+        #expect(!session.hasScoreboard)
+        #expect(!session.hasFinale)
+    }
+
+    @Test func runningAServerMostsTileAgainOnItsScreenShowsItAgain() {
+        var session = mostsSession()
+        session.select("mosts-topWords")
+        session.runAgain("mosts-topWords")
+        #expect(session.currentTile?.state == .revealed)
+        #expect(session.show.predicting == nil)
+    }
+
+    @Test func leavingServerMostsOutTakesTheStageBackToTheGrid() {
+        var session = mostsSession()
+        session.select("mosts-topWords")
+        session.setIncludesServerMosts(false)
+        #expect(session.screen == .grid)
+        #expect(session.show.tile("mosts-topWords") == nil)
+        session.setIncludesServerMosts(true)
+        #expect(session.show.tile("mosts-topWords")?.state == .revealed, "turning it back on keeps what was shown")
+        // An ordinary award on screen stays put.
+        session.select("yapper")
+        session.setIncludesServerMosts(false)
+        #expect(session.screen == .award("yapper"))
+        #expect(session.show.predicting == "yapper")
+    }
+
+    @Test func aShowGetsTheServersMostsColumn() {
+        let stats = RecapStatsTests()
+        let server = stats.archive([stats.message("1", by: "alice", "pizza pizza")])
+        let results = ServerResults(archive: server, omitted: [], nsfwOverride: nil)
+        let show = results.makeShow(hostID: "")
+        let ids = show.tiles.first { $0.column == .serverMosts }?.tiles.map(\.id)
+        #expect(ids == results.serverMosts.stats.map { "mosts-" + $0.id })
+        #expect(ids?.isEmpty == false)
     }
 }

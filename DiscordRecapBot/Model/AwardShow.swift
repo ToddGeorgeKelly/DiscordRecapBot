@@ -82,21 +82,49 @@ nonisolated struct AwardShow: Sendable {
     }
 
     struct Tile: Identifiable, Hashable, Sendable {
+        /// The award, or for a Server Mosts tile a stand-in carrying the stat's emoji, title, and blurb, so
+        /// everything that labels a tile works the same for both.
         var award: Award
         var state: TileState
-        /// Everyone tied for the award. A pair award's entry holds both people.
+        /// Everyone tied for the award. A pair award's entry holds both people. Empty for a Server Mosts tile.
         var winners: [Leaderboard.Entry]
         /// Display names of everyone who called it, sorted. Empty until revealed.
         var correctGuessers: [String]
+        /// The stat's top pick and runners-up, for a Server Mosts tile. These skip voting: opening one reveals it.
+        var mosts: MostsCard? = nil
         var id: String { award.id }
+        var isMosts: Bool { mosts != nil }
         var guessersLine: String { AwardShow.guessersLine(correctGuessers) }
     }
 
-    struct ColumnTiles: Identifiable, Hashable, Sendable {
-        var column: Award.Column
-        var tiles: [Tile]
-        var id: Award.Column { column }
+    /// A column on tonight's grid: an award column, the Server Mosts column, or Other, which holds the tiles of
+    /// award columns with only one or two tiles tonight.
+    enum GridColumn: Hashable, Sendable {
+        case award(Award.Column)
+        case serverMosts
+        case other
+
+        var title: String {
+            switch self {
+            case .award(let column): column.title
+            case .serverMosts: "Server Mosts"
+            case .other: "Other"
+            }
+        }
     }
+
+    struct ColumnTiles: Identifiable, Hashable, Sendable {
+        var column: GridColumn
+        var tiles: [Tile]
+        var id: GridColumn { column }
+    }
+
+    /// Award columns with fewer tiles than this tonight fold into Other.
+    static let smallestColumn = 3
+    /// Server Mosts tile IDs are the stat's ID with this in front, so they never clash with award IDs.
+    static let mostsPrefix = "mosts-"
+
+    static func isMostsID(_ id: String) -> Bool { id.hasPrefix(mostsPrefix) }
 
     /// The most-predicted pick so far, shown before the reveal.
     struct Tally: Hashable, Sendable {
@@ -128,6 +156,8 @@ nonisolated struct AwardShow: Sendable {
     var awardSettings = AwardSettings() { didSet { applyCap() } }
     /// The host's max awards per person in the show; nil or zero is no limit. See `AwardCap` for who keeps what.
     var maxAwardsPerPerson: Int? { didSet { applyCap() } }
+    /// Show the Server Mosts column. On by default; the host can leave it out.
+    var includesServerMosts = true
     /// The award whose votes are open, if any.
     private(set) var predicting: String?
 
@@ -140,6 +170,8 @@ nonisolated struct AwardShow: Sendable {
     private var leftOut: [String: Set<String>] = [:]
     /// People the limit kicked in for, in the order they were capped.
     private var capped: [AwardCap.Capped] = []
+    /// Server Mosts stats with data, one tile each.
+    private let mostsBoards: [Leaderboard]
     private let candidates: [Candidate]
     private let hostID: String
     private let botIDs: Set<String>
@@ -149,14 +181,18 @@ nonisolated struct AwardShow: Sendable {
     private var openVotes: [String: Vote] = [:]
     /// Guesses for awards the host left before revealing, picked back up when they reopen.
     private var leftVotes: [String: [String: Vote]] = [:]
-    /// Each revealed award's final votes: voter → pick.
+    /// Each revealed award's final votes: voter → pick. A revealed Server Mosts tile has no votes, so it adds
+    /// nobody to the scoreboard.
     private var revealed: [String: [String: String]] = [:]
 
     /// `hidden` is everyone left out of the results (omitted, and former members if the host hides them); they can't win.
     /// `awards` is the server's full set: built-ins with the host's renames, custom awards, and After Hours.
+    /// `serverMosts` is `ServerMosts.stats`: one Server Mosts tile per board.
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
-         awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil) {
+         awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil,
+         serverMosts: [Leaderboard] = []) {
         self.boards = boards + afterHoursBoards
+        mostsBoards = serverMosts.filter { !$0.entries.isEmpty }
         self.awardSettings = awardSettings
         self.maxAwardsPerPerson = maxAwardsPerPerson
         self.awards = awards
@@ -186,10 +222,15 @@ nonisolated struct AwardShow: Sendable {
     // MARK: Running the show
 
     /// Opens votes for a tile that's on the grid and not yet run, with any guesses from when it was left.
+    /// A Server Mosts tile has nothing to vote on, so it's revealed straight away.
     /// Fails while another tile is predicting.
     @discardableResult
     mutating func open(_ awardID: String) -> Bool {
         guard predicting == nil, revealed[awardID] == nil, isOnGrid(awardID) else { return false }
+        if Self.isMostsID(awardID) {
+            revealed[awardID] = [:]
+            return true
+        }
         predicting = awardID
         openVotes = leftVotes.removeValue(forKey: awardID) ?? [:]
         return true
@@ -259,18 +300,49 @@ nonisolated struct AwardShow: Sendable {
         return Tally(leaders: leaders, votes: top, total: openVotes.count)
     }
 
-    /// The grid: columns in show order, each with its tiles. Empty columns are left out.
+    /// The grid: the award columns in show order, then Server Mosts, then Other, then After Hours. Empty columns are
+    /// left out. An award column with only one or two tiles tonight folds into Other, keeping show order then tile
+    /// order; After Hours and Server Mosts never fold.
     var tiles: [ColumnTiles] {
-        Award.Column.allCases.compactMap { column in
+        var columns: [ColumnTiles] = []
+        var other: [Tile] = []
+        var afterHours: ColumnTiles?
+        for column in Award.Column.allCases {
             let tiles = column.awards(from: awards).compactMap { award -> Tile? in
                 let id = award.id
                 guard isOnGrid(id) else { return nil }
-                let state: TileState = predicting == id ? .predicting : revealed[id] != nil ? .revealed : .notRun
-                return Tile(award: award, state: state, winners: winners[id] ?? [],
+                return Tile(award: award, state: state(of: id), winners: winners[id] ?? [],
                             correctGuessers: correctGuessers(for: id).map(name(of:)).sorted())
             }
-            return tiles.isEmpty ? nil : ColumnTiles(column: column, tiles: tiles)
+            if tiles.isEmpty { continue }
+            if column == .afterHours {
+                afterHours = ColumnTiles(column: .award(column), tiles: tiles)
+            } else if tiles.count < Self.smallestColumn {
+                other += tiles
+            } else {
+                columns.append(ColumnTiles(column: .award(column), tiles: tiles))
+            }
         }
+        let mosts = mostsTiles
+        if !mosts.isEmpty { columns.append(ColumnTiles(column: .serverMosts, tiles: mosts)) }
+        if !other.isEmpty { columns.append(ColumnTiles(column: .other, tiles: other)) }
+        if let afterHours { columns.append(afterHours) }
+        return columns
+    }
+
+    /// One tile per Server Mosts stat, in stat order, when the host has the column on.
+    private var mostsTiles: [Tile] {
+        guard includesServerMosts else { return [] }
+        return mostsBoards.compactMap { board in
+            guard let card = MostsCard(board: board) else { return nil }
+            let id = Self.mostsPrefix + board.id
+            let award = Award(id: id, emoji: card.stat?.emoji ?? "🏆", name: board.title, goesTo: board.blurb, boardID: board.id)
+            return Tile(award: award, state: state(of: id), winners: [], correctGuessers: [], mosts: card)
+        }
+    }
+
+    private func state(of id: String) -> TileState {
+        predicting == id ? .predicting : revealed[id] != nil ? .revealed : .notRun
     }
 
     /// The line under the grid's title, counting only tiles on the grid:
@@ -340,8 +412,11 @@ nonisolated struct AwardShow: Sendable {
 
     // MARK: Helpers
 
-    /// On the grid: allowed, and someone wins it after the limit.
+    /// On the grid: allowed, and someone wins it after the limit. A Server Mosts tile: the column is on and the stat has data.
     private func isOnGrid(_ awardID: String) -> Bool {
+        if Self.isMostsID(awardID) {
+            return includesServerMosts && mostsBoards.contains { Self.mostsPrefix + $0.id == awardID }
+        }
         guard winners[awardID] != nil, let award = awards.first(where: { $0.id == awardID }) else { return false }
         return isAllowed(award)
     }

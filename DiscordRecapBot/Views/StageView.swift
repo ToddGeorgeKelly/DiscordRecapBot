@@ -74,7 +74,9 @@ struct StageContent: View {
         case .grid:
             StageGrid(show: session.show, serverName: serverName, update: update)
         case .award:
-            if let tile = session.currentTile {
+            if let tile = session.currentTile, let card = tile.mosts {
+                StageMosts(tile: tile, card: card, update: update)
+            } else if let tile = session.currentTile {
                 StageAward(tile: tile, show: session.show, update: update)
             }
         case .haiku(let index):
@@ -93,7 +95,7 @@ private struct StageGrid: View {
     let show: AwardShow
     let serverName: String
     let update: (_ change: (inout ShowSession) -> Void) -> Void
-    @State private var hoveredColumn: Award.Column?
+    @State private var hoveredColumn: AwardShow.GridColumn?
 
     var body: some View {
         VStack(spacing: 28) {
@@ -168,14 +170,11 @@ private struct StageTile: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.white.opacity(0.6))
                     .lineLimit(1)
-                Text(twemoji: tile.winners.map(\.label).formatted(.list(type: .and)), size: 20)
-                    .font(.system(size: 20, weight: .bold))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                Text(twemoji: tile.guessersLine, size: 13)
-                    .font(.system(size: 13))
-                    .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.5) : .green)
-                    .lineLimit(1)
+                if let card = tile.mosts {
+                    mostsTop(card)
+                } else {
+                    winners
+                }
             }
         }
         .minimumScaleFactor(0.6)
@@ -199,6 +198,35 @@ private struct StageTile: View {
             withAnimation(.spring(duration: 0.3, bounce: 0.3)) { hovering = inside }
         }
         .pointerStyle(.link)
+    }
+
+    @ViewBuilder
+    private var winners: some View {
+                Text(twemoji: tile.winners.map(\.label).formatted(.list(type: .and)), size: 20)
+                    .font(.system(size: 20, weight: .bold))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                Text(twemoji: tile.guessersLine, size: 13)
+                    .font(.system(size: 13))
+                    .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.5) : .green)
+                    .lineLimit(1)
+    }
+
+    /// A revealed Server Mosts tile: the top pick and its value, where an award shows its winner and who called it.
+    @ViewBuilder
+    private func mostsTop(_ card: MostsCard) -> some View {
+        if card.stat == .mostUsedEmoji {
+            MostsEmoji(entry: card.top, size: 30)
+        } else {
+            Text(twemoji: card.top.label, size: 20)
+                .font(.system(size: 20, weight: .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        Text(card.stat?.valueLabel(card.top.value) ?? AwardShow.format(card.top.value))
+            .font(.system(size: 13))
+            .foregroundStyle(.white.opacity(0.5))
+            .lineLimit(1)
     }
 
     private var faded: Bool { tile.state == .revealed && !hovering }
@@ -427,6 +455,118 @@ private struct StageAward: View {
                 .opacity(phase == .guessers ? 1 : 0)
                 .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
         }
+    }
+}
+
+// MARK: Server Mosts
+
+/// A Server Mosts tile on screen: no predictions, just the stat's top pick shown big and the runners-up with their values.
+private struct StageMosts: View {
+    let tile: AwardShow.Tile
+    let card: MostsCard
+    let update: (_ change: (inout ShowSession) -> Void) -> Void
+    @Environment(\.stageIsSnapshot) private var isSnapshot
+
+    private var isEmoji: Bool { card.stat == .mostUsedEmoji }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            EmojiImage(tile.award.emoji, size: 110)
+            Text(twemoji: tile.award.name, size: 72)
+                .font(.system(size: 72, weight: .heavy))
+                .multilineTextAlignment(.center)
+            Text(twemoji: tile.award.goesTo, size: 32)
+                .font(.system(size: 32))
+                .foregroundStyle(.white.opacity(0.7))
+                .multilineTextAlignment(.center)
+            Spacer(minLength: 8)
+            top
+            if !card.runnersUp.isEmpty {
+                HStack(alignment: .top, spacing: 28) {
+                    ForEach(Array(card.runnersUp.enumerated()), id: \.element.id) { index, entry in
+                        runnerUp(rank: index + 2, entry)
+                    }
+                }
+                .padding(.top, 28)
+            }
+            Spacer(minLength: 8)
+            HStack {
+                Button("◀︎ Back to grid") { update { $0.backToGrid() } }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .opacity(isSnapshot ? 0 : 1)
+                Spacer()
+            }
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The top pick: the emoji itself for Most-used emoji (with a custom emoji's `:name:`), else its label.
+    private var top: some View {
+        VStack(spacing: 12) {
+            if isEmoji {
+                MostsEmoji(entry: card.top, size: 200)
+                    .shadow(color: .yellow.opacity(0.4), radius: 30)
+                if CustomEmoji(entryID: card.top.id) != nil {
+                    Text(card.top.label).font(.system(size: 40, weight: .semibold))
+                }
+            } else {
+                Text(twemoji: card.top.label, size: 96)
+                    .font(.system(size: 96, weight: .heavy))
+                    .foregroundStyle(.yellow)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.5)
+                    .shadow(color: .yellow.opacity(0.35), radius: 24)
+            }
+            Text(valueLabel(card.top.value))
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.8))
+        }
+    }
+
+    private func runnerUp(rank: Int, _ entry: Leaderboard.Entry) -> some View {
+        VStack(spacing: 10) {
+            // "2nd", not "#2", which reads like a channel name.
+            Text("\(rank)" + Self.ordinalSuffix(rank))
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.5))
+            if isEmoji {
+                MostsEmoji(entry: entry, size: 72)
+                if CustomEmoji(entryID: entry.id) != nil {
+                    Text(entry.label).font(.system(size: 20)).lineLimit(1)
+                }
+            } else {
+                Text(twemoji: entry.label, size: 30)
+                    .font(.system(size: 30, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.6)
+            }
+            Text(valueLabel(entry.value))
+                .font(.system(size: 22))
+                .foregroundStyle(.white.opacity(0.65))
+                .lineLimit(1)
+        }
+        .padding(18)
+        .frame(width: 300)
+        .background(.white.opacity(0.07), in: .rect(cornerRadius: 18))
+    }
+
+    static func ordinalSuffix(_ rank: Int) -> String {
+        if (11...13).contains(rank % 100) { return "th" }
+        return switch rank % 10 {
+        case 1: "st"
+        case 2: "nd"
+        case 3: "rd"
+        default: "th"
+        }
+    }
+
+    private func valueLabel(_ value: Double) -> String {
+        card.stat?.valueLabel(value) ?? AwardShow.format(value)
     }
 }
 
@@ -704,8 +844,19 @@ private struct StageBackground: View {
     }
 }
 
-extension Award.Column {
+extension AwardShow.GridColumn {
     /// Each grid column's accent color on stage.
+    var color: Color {
+        switch self {
+        case .award(let column): column.color
+        case .serverMosts: .yellow
+        case .other: .teal
+        }
+    }
+}
+
+extension Award.Column {
+    /// Each award column's accent color on stage.
     var color: Color {
         switch self {
         case .volumeAndTiming: .blue
@@ -744,6 +895,32 @@ extension Award.Column {
         session.reveal()
     }
     session.backToGrid()
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Grid with Server Mosts and Other") {
+    // Pairs has only Duo and Jinx, so they go in Other; a few tiles are played.
+    var session = StagePreviewData.session(revealing: "yapper", mosts: ServerMosts.preview.stats)
+    for id in ["duo", "mosts-mostUsedEmoji", "mosts-busiestDay"] {
+        session.select(id)
+        session.reveal()
+        session.backToGrid()
+    }
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Server Mosts reveal") {
+    var session = StagePreviewData.session(mosts: ServerMosts.preview.stats)
+    session.select("mosts-busiestChats")
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Server Mosts emoji reveal") {
+    var session = StagePreviewData.session(mosts: ServerMosts.preview.stats)
+    session.select("mosts-mostUsedEmoji")
     return StageContent(session: session, serverName: "The Group Chat")
         .frame(width: 1920, height: 1080)
 }
@@ -791,7 +968,8 @@ enum StagePreviewData {
         return session
     }
 
-    static func session(revealing awardID: String? = nil) -> ShowSession {
+    /// `mosts` fills the Server Mosts column.
+    static func session(revealing awardID: String? = nil, mosts: [Leaderboard] = []) -> ShowSession {
         let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
         var users: [String: ArchivedUser] = [:]
         for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
@@ -801,7 +979,8 @@ enum StagePreviewData {
                             Leaderboard.Entry(id: name, label: name.capitalized, value: Double(700 - index * 90), people: [name])
                         })
         }
-        var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: ""), haikus: [])
+        var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
+                                                  serverMosts: mosts), haikus: [])
         if let awardID {
             session.select(awardID)
             session.enterPrediction(voterID: "bob", text: "alice")

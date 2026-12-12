@@ -96,7 +96,8 @@ nonisolated struct ServerResults: Sendable {
     /// `maxAwardsPerPerson` is the host's limit for the show only (nil = none); the sidebar keeps the true winners.
     func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil) -> AwardShow {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
-                             awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson)
+                             awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson,
+                             serverMosts: serverMosts.stats)
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }

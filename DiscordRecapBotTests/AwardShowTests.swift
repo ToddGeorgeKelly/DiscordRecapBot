@@ -32,13 +32,24 @@ struct AwardShowTests {
     }
 
     /// Yapper goes to Alice, Weekend is a tie between Bob and Carl, Duo goes to Alice & Bob.
-    func show(hidden: Set<String> = [], afterHours: [Leaderboard] = []) -> AwardShow {
+    /// `mosts` are Server Mosts boards for the Server Mosts column.
+    func show(hidden: Set<String> = [], afterHours: [Leaderboard] = [], mosts: [Leaderboard] = []) -> AwardShow {
         AwardShow(boards: [
             board("messages", [("alice", 50), ("bob", 30), ("robo", 10)]),
             board("weekend", [("bob", 7), ("carl", 7), ("alice", 2)]),
             board("averageLength", [("alice", 40), ("bob", 3), ("carl", 3), ("dana", 0)]),
             pairBoard("duos", [(["alice", "bob"], 12), (["carl", "dana"], 4)]),
-        ], afterHoursBoards: afterHours, users: users, hidden: hidden, hostID: "host")
+        ], afterHoursBoards: afterHours, users: users, hidden: hidden, hostID: "host", serverMosts: mosts)
+    }
+
+    /// A Server Mosts board, top pick first.
+    func mostsBoard(_ stat: ServerMosts.Stat, _ values: [(String, Double)]) -> Leaderboard {
+        Leaderboard(id: stat.rawValue, title: stat.title, blurb: stat.blurb, category: .mosts,
+                    entries: values.map { Leaderboard.Entry(id: $0.0, label: $0.0, value: $0.1) })
+    }
+
+    var twoMosts: [Leaderboard] {
+        [mostsBoard(.busiestDay, [("2026-03-03", 900), ("2026-07-04", 800)]), mostsBoard(.topWords, [("pizza", 50)])]
     }
 
     func tile(_ id: String, in show: AwardShow) -> AwardShow.Tile? {
@@ -70,7 +81,7 @@ struct AwardShowTests {
 
     @Test func awardsWithNoWinnerAreLeftOffTheGrid() {
         let grid = show().tiles
-        #expect(grid.map(\.column) == [.volumeAndTiming, .pairs, .leastOfUs])
+        #expect(grid.map(\.column) == [.award(.volumeAndTiming), .other])
         #expect(grid[0].tiles.map(\.id) == ["yapper", "novelist", "weekend"])
         #expect(grid.flatMap(\.tiles).allSatisfy { $0.state == .notRun })
     }
@@ -78,8 +89,9 @@ struct AwardShowTests {
     @Test func awardsTheHostHidesAreLeftOff() {
         var game = show()
         game.awardSettings.overrides = ["yapper": .hide, "duo": .hide]
-        #expect(game.tiles.map(\.column) == [.volumeAndTiming, .leastOfUs])
-        #expect(game.tiles[0].tiles.map(\.id) == ["novelist", "weekend"])
+        // Two tiles left in Volume & Timing, so it folds into Other with Few Words Needed.
+        #expect(game.tiles.map(\.column) == [.other])
+        #expect(game.tiles[0].tiles.map(\.id) == ["novelist", "weekend", "few_words"])
         do { let counted = game.open("yapper"); #expect(counted == false) }
     }
 
@@ -95,10 +107,140 @@ struct AwardShowTests {
 
     @Test func afterHoursTilesShowOnlyWhenTurnedOn() {
         var game = show(afterHours: [board("nsfwMessages", [("eve", 9)])])
-        #expect(!game.tiles.map(\.column).contains(.afterHours))
+        #expect(!game.tiles.map(\.column).contains(.award(.afterHours)))
         game.includesAfterHours = true
-        #expect(game.tiles.last?.column == .afterHours)
+        #expect(game.tiles.last?.column == .award(.afterHours))
         #expect(game.tiles.last?.tiles.map(\.id) == ["thirstiest"])
+    }
+
+    // MARK: Other column
+
+    @Test func columnsWithOneOrTwoTilesFoldIntoOtherInShowOrder() {
+        // Pairs has only Duo and The Least Of Us only Few Words Needed tonight.
+        let grid = show().tiles
+        #expect(grid.map(\.column) == [.award(.volumeAndTiming), .other])
+        #expect(grid[1].tiles.map(\.id) == ["duo", "few_words"])
+        #expect(AwardShow.GridColumn.other.title == "Other")
+    }
+
+    @Test func aSingleSmallColumnStillFoldsIntoOther() {
+        var game = show()
+        game.awardSettings.overrides = ["duo": .hide]
+        #expect(game.tiles.map(\.column) == [.award(.volumeAndTiming), .other])
+        #expect(game.tiles[1].tiles.map(\.id) == ["few_words"])
+    }
+
+    @Test func columnsWithThreeTilesStayPut() {
+        var boards = [
+            board("messages", [("alice", 50)]),
+            board("averageLength", [("alice", 40), ("bob", 3)]),
+            board("reactionsPerMessage", [("alice", 4), ("bob", 1)]),
+            board("messagesTenPlus", [("alice", 40), ("carl", 12)]),
+        ]
+        var game = AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "host")
+        #expect(game.tiles.map(\.column) == [.award(.leastOfUs), .other])
+        #expect(game.tiles[0].tiles.map(\.id) == ["few_words", "tough_crowd", "ghost"])
+        // Other keeps the source columns' order: Volume & Timing, then Crowd Favorites' Hit Rate.
+        #expect(game.tiles[1].tiles.map(\.id) == ["yapper", "novelist", "hit_rate"])
+        boards.removeLast()
+        game = AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "host")
+        #expect(game.tiles.map(\.column) == [.other])
+        #expect(game.tiles[0].tiles.map(\.id) == ["yapper", "novelist", "hit_rate", "few_words", "tough_crowd"])
+    }
+
+    @Test func afterHoursNeverFoldsAndComesAfterOther() {
+        var game = show(afterHours: [board("nsfwMessages", [("eve", 9)])])
+        game.includesAfterHours = true
+        #expect(game.tiles.map(\.column) == [.award(.volumeAndTiming), .other, .award(.afterHours)])
+        #expect(game.tiles[2].tiles.map(\.id) == ["thirstiest"])
+    }
+
+    @Test func foldedTilesStillPlay() {
+        var game = show()
+        #expect(game.tile("duo")?.winners.map(\.label) == ["Alice & Bob"])
+        do { let result = game.open("duo"); #expect(result) }
+        game.reveal()
+        #expect(game.tile("duo")?.state == .revealed)
+        #expect(game.progress == "1 of 5 awards revealed")
+    }
+
+    // MARK: Server Mosts column
+
+    @Test func serverMostsColumnSitsBeforeOtherAndNeverFolds() {
+        let game = show(mosts: twoMosts)
+        #expect(game.tiles.map(\.column) == [.award(.volumeAndTiming), .serverMosts, .other])
+        #expect(game.tiles[1].tiles.map(\.id) == ["mosts-busiestDay", "mosts-topWords"])
+        #expect(AwardShow.GridColumn.serverMosts.title == "Server Mosts")
+        let day = game.tile("mosts-busiestDay")
+        #expect(day?.award.name == "Busiest day")
+        #expect(day?.award.goesTo == ServerMosts.Stat.busiestDay.blurb)
+        #expect(day?.award.emoji == ServerMosts.Stat.busiestDay.emoji)
+        #expect(day?.mosts?.top.id == "2026-03-03")
+        #expect(day?.mosts?.runnersUp.map(\.id) == ["2026-07-04"])
+        #expect(day?.isMosts == true)
+        #expect(game.tile("yapper")?.isMosts == false)
+        #expect(day?.winners.isEmpty == true)
+    }
+
+    @Test func everyStatHasAnEmoji() {
+        for stat in ServerMosts.Stat.allCases { #expect(!stat.emoji.isEmpty) }
+    }
+
+    @Test func openingAServerMostsTileRevealsItWithNoVotes() {
+        var game = show(mosts: twoMosts)
+        do { let result = game.open("mosts-busiestDay"); #expect(result) }
+        #expect(game.predicting == nil)
+        #expect(game.tile("mosts-busiestDay")?.state == .revealed)
+        do { let result = game.receive(authorID: "bob", content: "alice", at: at(1)); #expect(!result) }
+        #expect(game.tally == nil)
+        #expect(game.votesIn.isEmpty)
+        #expect(game.progress == "1 of 7 awards revealed")
+        // Another tile can open right after.
+        do { let result = game.open("yapper"); #expect(result) }
+    }
+
+    @Test func aServerMostsTileWaitsWhileAnotherTakesPredictions() {
+        var game = show(mosts: twoMosts)
+        game.open("yapper")
+        do { let result = game.open("mosts-busiestDay"); #expect(!result) }
+        #expect(game.tile("mosts-busiestDay")?.state == .notRun)
+        #expect(game.predicting == "yapper")
+    }
+
+    @Test func serverMostsTilesCanRunAgain() {
+        var game = show(mosts: twoMosts)
+        game.open("mosts-topWords")
+        game.runAgain("mosts-topWords")
+        #expect(game.tile("mosts-topWords")?.state == .notRun)
+        do { let result = game.open("mosts-topWords"); #expect(result) }
+        #expect(game.tile("mosts-topWords")?.state == .revealed)
+    }
+
+    @Test func theScoreboardIgnoresServerMostsTiles() {
+        var game = show(mosts: twoMosts)
+        game.open("mosts-busiestDay")
+        #expect(game.scoreboard.isEmpty)
+        game.open("yapper")
+        game.receive(authorID: "bob", content: "alice", at: at(1))
+        game.reveal()
+        #expect(game.scoreboard.map(\.id) == ["bob"])
+        #expect(game.scoreboard.first?.points == 1)
+    }
+
+    @Test func theHostCanLeaveTheServerMostsColumnOut() {
+        var game = show(mosts: twoMosts)
+        #expect(game.includesServerMosts)
+        game.includesServerMosts = false
+        #expect(game.tiles.map(\.column) == [.award(.volumeAndTiming), .other])
+        do { let result = game.open("mosts-busiestDay"); #expect(!result) }
+        #expect(game.progress == "5 awards tonight")
+    }
+
+    @Test func theAwardLimitDoesntTouchServerMosts() {
+        var game = show(mosts: twoMosts)
+        game.maxAwardsPerPerson = 1
+        #expect(game.tiles.first { $0.column == .serverMosts }?.tiles.count == 2)
+        #expect(game.runnersUp(for: "mosts-busiestDay").isEmpty, "a Mosts tile's runners-up live on its card")
     }
 
     @Test func tiedWinnersShareTheTile() {

@@ -316,9 +316,10 @@ struct CustomAwardTests {
         ], users: [:], hidden: [], hostID: "host", awards: settings.mainAwards + settings.afterHoursAwards)
         game.includesAfterHours = true
 
-        #expect(game.tiles.map(\.column) == [.volumeAndTiming, .houseRules, .afterHours])
-        #expect(game.tiles[1].tiles.map(\.id) == [award.id])
-        #expect(game.tiles[1].tiles[0].winners.map(\.label) == ["B"])
+        // One tile each, so Volume & Timing and House Rules fold into Other, in that order; After Hours never folds.
+        #expect(game.tiles.map(\.column) == [.other, .award(.afterHours)])
+        #expect(game.tiles[0].tiles.map(\.id) == ["yapper", award.id])
+        #expect(game.tiles[0].tiles[1].winners.map(\.label) == ["B"])
         #expect(game.tiles[0].tiles[0].award.name == "Loud")
     }
 }

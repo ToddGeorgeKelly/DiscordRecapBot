@@ -79,6 +79,9 @@ struct StageContent: View {
         case .award:
             if let tile = session.currentTile, let card = tile.mosts {
                 StageMosts(tile: tile, card: card, show: session.show, update: update)
+            } else if let tile = session.currentTile, let chart = session.currentChart {
+                StageChart(tile: tile, chart: chart, update: update)
+                    .transition(.opacity)
             } else if let tile = session.currentTile {
                 StageAward(tile: tile, show: session.show, update: update)
             }
@@ -89,6 +92,96 @@ struct StageContent: View {
         case .scoreboard:
             StageScoreboard(scores: session.show.scoreboard)
         }
+    }
+}
+
+// MARK: Full chart
+
+/// A revealed award's whole board as horizontal bars, winners in yellow. Rows shrink to fit up to 25 bars.
+private struct StageChart: View {
+    let tile: AwardShow.Tile
+    let chart: AwardShow.Chart
+    let update: (_ change: (inout ShowSession) -> Void) -> Void
+    @Environment(\.stageIsSnapshot) private var isSnapshot
+
+    /// The bars' area: the stage minus the header and footer.
+    private static let barsHeight: CGFloat = 760
+
+    var body: some View {
+        let count = CGFloat(max(chart.bars.count, 1))
+        let rowHeight = min(64, Self.barsHeight / count)
+        let fontSize = max(14, min(30, rowHeight * 0.5))
+        VStack(spacing: 16) {
+            HStack(spacing: 20) {
+                EmojiImage(tile.award.emoji, size: 72)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(twemoji: tile.award.name, size: 52)
+                        .font(.system(size: 52, weight: .heavy))
+                    Text(twemoji: "Full chart · \(chart.caption)", size: 26)
+                        .font(.system(size: 26))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(chart.bars.enumerated()), id: \.element.id) { index, bar in
+                    row(bar, rank: index + 1, height: rowHeight, fontSize: fontSize)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            HStack {
+                Button("◀︎ Back to winner") { update { $0.hideChart() } }
+                    .buttonStyle(.plain)
+                    .opacity(isSnapshot ? 0 : 1)
+                Button("Back to grid") { update { $0.backToGrid() } }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 24)
+                    .opacity(isSnapshot ? 0 : 1)
+                Spacer()
+                if chart.more > 0 {
+                    Text("+\(chart.more) more not shown")
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .font(.system(size: 22, weight: .medium))
+            .foregroundStyle(.white.opacity(0.5))
+        }
+        .padding(.horizontal, 80)
+        .padding(.vertical, 44)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func row(_ bar: AwardShow.Chart.Bar, rank: Int, height: CGFloat, fontSize: CGFloat) -> some View {
+        HStack(spacing: 14) {
+            Text("\(rank)")
+                .font(.system(size: fontSize * 0.8, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.45))
+                .frame(width: 44, alignment: .trailing)
+            AvatarCircle(userID: bar.people.count == 1 ? bar.people[0] : nil, name: bar.label, colorID: bar.id, size: height * 0.78)
+            Text(twemoji: bar.label, size: fontSize)
+                .font(.system(size: fontSize, weight: bar.isWinner ? .heavy : .medium))
+                .foregroundStyle(bar.isWinner ? .yellow : .white.opacity(0.9))
+                .lineLimit(1)
+                .frame(width: 340, alignment: .leading)
+            GeometryReader { proxy in
+                let labelRoom: CGFloat = fontSize * 5
+                let width = max(4, (proxy.size.width - labelRoom) * bar.value / chart.maxValue)
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(bar.isWinner ? AnyShapeStyle(Color.yellow.gradient) : AnyShapeStyle(Color.white.opacity(0.32)))
+                        .frame(width: width, height: height * 0.62)
+                    Text(bar.valueText)
+                        .font(.system(size: fontSize * 0.9, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(bar.isWinner ? .yellow : .white.opacity(0.8))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(height: height)
     }
 }
 
@@ -447,7 +540,49 @@ private struct StageAward: View {
         confettiStart = nil
     }
 
+    @ViewBuilder
     private var predictions: some View {
+        if !show.isVotingOpen {
+            VStack(spacing: 18) {
+                Text("Voting opens soon")
+                    .font(.system(size: 56, weight: .bold))
+                Text(show.guessMode == .number ? "Get ready to guess a number" : "Get ready to call the winner")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.white.opacity(0.6))
+                votesIn
+            }
+        } else if show.guessMode == .number {
+            numberPrompt
+        } else {
+            winnerPrompt
+        }
+    }
+
+    /// A number round taking guesses: exactly what to guess, how it scores, and whose guesses are in.
+    private var numberPrompt: some View {
+        VStack(spacing: 18) {
+            Text("🔢 Number round")
+                .font(.system(size: 24, weight: .bold))
+                .textCase(.uppercase)
+                .tracking(1.5)
+                .foregroundStyle(.yellow)
+            Text(twemoji: tile.numberAnswer?.question ?? "Guess the winner's number!", size: 48)
+                .font(.system(size: 48, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 1600)
+            Text("Post a number. The closest three guesses score 3, 2, and 1.")
+                .font(.system(size: 30))
+                .foregroundStyle(.white.opacity(0.7))
+            let guesses = show.numberGuesses.count
+            Text(guesses == 0 ? "Waiting for guesses…" : "\(guesses) \(guesses == 1 ? "guess" : "guesses") in")
+                .font(.system(size: 32))
+                .foregroundStyle(.white.opacity(0.6))
+                .contentTransition(.numericText())
+            votesIn
+        }
+    }
+
+    private var winnerPrompt: some View {
         VStack(spacing: 18) {
             Text("Who's taking it home? Post your prediction!")
                 .font(.system(size: 44, weight: .semibold))
@@ -479,7 +614,7 @@ private struct StageAward: View {
         if !voters.isEmpty {
             let (shown, earlier) = AwardShow.newestVotesIn(voters, limit: 24)
             VStack(spacing: 10) {
-                Text("Votes in")
+                Text(show.guessMode == .number ? "Guesses in" : "Votes in")
                     .font(.system(size: 22, weight: .bold))
                     .textCase(.uppercase)
                     .foregroundStyle(.white.opacity(0.5))
@@ -764,7 +899,68 @@ private struct StageAward: View {
         AwardShow.format(entry.value) + (show.share(for: entry, on: tile).map { " · \($0.percentOnlyText)" } ?? "")
     }
 
+    @ViewBuilder
     private var guessersRow: some View {
+        if tile.guessMode == .number {
+            numberResultRow
+                .opacity(phase == .guessers ? 1 : 0)
+                .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
+        } else {
+            callersRow
+        }
+    }
+
+    /// A number round's result: the real number, then the closest guesses with their points.
+    private var numberResultRow: some View {
+        HStack(spacing: 28) {
+            if let answer = tile.numberAnswer {
+                VStack(spacing: 2) {
+                    Text("The number")
+                        .font(.system(size: 18, weight: .bold))
+                        .textCase(.uppercase)
+                        .tracking(1.2)
+                        .foregroundStyle(.white.opacity(0.55))
+                    Text(answer.text)
+                        .font(.system(size: 52, weight: .heavy))
+                        .monospacedDigit()
+                        .foregroundStyle(.yellow)
+                }
+                Rectangle().fill(.white.opacity(0.2)).frame(width: 2, height: 70)
+            }
+            if tile.numberScores.isEmpty {
+                Text("Nobody guessed")
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+            } else {
+                let scores = tile.numberScores
+                ForEach(scores.prefix(5), id: \.guesser.id) { score in
+                    HStack(spacing: 10) {
+                        AvatarCircle(userID: score.guesser.id, name: score.guesser.name, colorID: score.guesser.id, size: 44)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(twemoji: score.guesser.name, size: 24)
+                                .font(.system(size: 24, weight: .semibold))
+                                .lineLimit(1)
+                            Text("guessed \(AwardShow.format(score.guess))")
+                                .font(.system(size: 20))
+                                .monospacedDigit()
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                        .frame(maxWidth: 200, alignment: .leading)
+                        Text("+\(score.points)")
+                            .font(.system(size: 28, weight: .heavy))
+                            .foregroundStyle(.green)
+                    }
+                }
+                if scores.count > 5 {
+                    Text("+\(scores.count - 5) more")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+        }
+    }
+
+    private var callersRow: some View {
         HStack(spacing: 16) {
             // The faces of the names the line spells out: all of up to three, else the first two.
             let guessers = tile.correctGuessers
@@ -1843,6 +2039,80 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Voting opens soon") {
+    StageContent(session: StagePreviewData.numberSession(open: false), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Number round, taking guesses") {
+    StageContent(session: StagePreviewData.numberSession(), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Number round revealed, as posted") {
+    StageContent(session: StagePreviewData.numberSession(revealed: true), serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Full chart, as posted") {
+    StageContent(session: StagePreviewData.chartSession(people: 12), serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Full chart, 40 people (top 25)") {
+    StageContent(session: StagePreviewData.chartSession(people: 40), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+extension StagePreviewData {
+    /// Certified Yapper as a number round: Alice sent 700. Votes closed unless `open`; with `revealed`, seven guesses scored.
+    static func numberSession(open: Bool = true, revealed: Bool = false) -> ShowSession {
+        let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
+        let guessers = ["Maximilian Fairweather", "Jo", "Sam", "Priya", "Lee", "Kat", "Oscar"]
+        let guesses = ["650", "~750 msgs", "1.2k", "690", "500", "710", "2000"]
+        var users: [String: ArchivedUser] = [:]
+        for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
+        for (index, name) in guessers.enumerated() { users["v\(index)"] = ArchivedUser(id: "v\(index)", displayName: name, isBot: false) }
+        let boards = Award.all.map { award in
+            Leaderboard(id: award.boardID, title: award.name, blurb: "", category: .activity,
+                        entries: names.enumerated().map { index, name in
+                            Leaderboard.Entry(id: name, label: name.capitalized, value: Double(700 - index * 90), people: [name])
+                        })
+        }
+        var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: ""), haikus: [])
+        session.select("yapper")
+        session.setGuessMode(.number)
+        guard open else { return session }
+        session.openVoting()
+        for (index, text) in guesses.enumerated() {
+            session.enterPrediction(voterID: "v\(index)", text: text, at: Date(timeIntervalSince1970: Double(index)))
+        }
+        if revealed { session.reveal() }
+        return session
+    }
+
+    /// Certified Yapper revealed with its full chart up, `people` on the board.
+    static func chartSession(people: Int) -> ShowSession {
+        let pool = "Alice,Bob,Maximilian Fairweather,Jo,Sam,Priya,Lee,Kat,Oscar,Bea,Ty,Mo,Ana,Rufus,Zed,Ivy,Hal,Uma,Gus,Nell,Otto,Wren,Cy,Dot,Eli,Fay,Ike,Jules,Kit,Liv,Max,Ned,Pip,Quin,Ros,Tam,Val,Wes,Xan,Yul"
+            .split(separator: ",").map(String.init)
+        var users: [String: ArchivedUser] = [:]
+        var entries: [Leaderboard.Entry] = []
+        for index in 0..<min(people, pool.count) {
+            let id = "p\(index)"
+            users[id] = ArchivedUser(id: id, displayName: pool[index], isBot: false)
+            entries.append(Leaderboard.Entry(id: id, label: pool[index], value: (4_812 / pow(1.28, Double(index))).rounded(), people: [id]))
+        }
+        let board = Leaderboard(id: "messages", title: "Messages", blurb: "", category: .activity, entries: entries)
+        var session = ShowSession(show: AwardShow(boards: [board], afterHoursBoards: [], users: users, hidden: [], hostID: ""), haikus: [])
+        session.select("yapper")
+        session.reveal()
+        session.showChart()
+        return session
+    }
+}
+
 /// Sample show data for previews.
 enum StagePreviewData {
     /// An award taking predictions, with this many people's votes in.
@@ -1863,6 +2133,7 @@ enum StagePreviewData {
         }
         var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: ""), haikus: [])
         session.select(awardID)
+        session.openVoting()
         for index in 0..<min(voters, voterNames.count) {
             session.enterPrediction(voterID: "v\(index)", text: names[index % names.count],
                                     at: Date(timeIntervalSince1970: Double(index)))
@@ -1889,6 +2160,7 @@ enum StagePreviewData {
                                                   shares: ShareOfTotal(boards: boards), examples: examples), haikus: [])
         if let awardID {
             session.select(awardID)
+            session.openVoting()
             session.enterPrediction(voterID: "bob", text: "alice")
             session.enterPrediction(voterID: "carl", text: "dana")
             session.enterPrediction(voterID: "eve", text: "alice")
@@ -1955,6 +2227,7 @@ extension StagePreviewData {
                              awards: Award.all.filter { $0.boardID == MostLiked.boardID || $0.id == "yapper" }, mostLiked: liked)
         var session = ShowSession(show: show, haikus: [])
         session.select("most_liked")
+        session.openVoting()
         session.enterPrediction(voterID: "bob", text: "alice")
         session.enterPrediction(voterID: "carl", text: "max")
         session.reveal()
@@ -1993,6 +2266,7 @@ extension StagePreviewData {
                                   haikus: [])
         for awardID in awardIDs {
             session.select(awardID)
+            session.openVoting()
             session.enterPrediction(voterID: "fred", text: "alice")
             session.enterPrediction(voterID: "gina", text: "bob")
             session.reveal()

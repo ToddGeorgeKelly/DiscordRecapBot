@@ -71,6 +71,21 @@ struct HostLivePane: View {
                     .help(session.hasFinale ? "" : "Pick a haiku below. The scoreboard only appears once someone has voted on a revealed award.")
             }
             .controlSize(.large)
+            if let tile = session.currentTile, tile.state == .predicting {
+                votingRow(tile)
+            }
+            if session.canShowChart {
+                HStack(spacing: 10) {
+                    if session.isShowingChart {
+                        Button("Back to Winner", systemImage: "trophy") { update { $0.hideChart() } }
+                    } else {
+                        Button("Show Full Chart", systemImage: "chart.bar.xaxis") { update { $0.showChart() } }
+                            .help("Swap the stage to bars for everyone on this award's board, and post it as its own slide")
+                    }
+                    Spacer()
+                }
+                .controlSize(.large)
+            }
             if session.currentHaiku != nil || session.screen == .scoreboard {
                 HStack(spacing: 10) {
                     Text("Finale").foregroundStyle(.secondary)
@@ -84,6 +99,36 @@ struct HostLivePane: View {
         }
     }
 
+    /// Winner or Number, then Open Voting. The mode locks once voting opens (or while guesses from earlier are held).
+    @ViewBuilder
+    private func votingRow(_ tile: AwardShow.Tile) -> some View {
+        let show = session.show
+        HStack(spacing: 10) {
+            Picker("Guess", selection: Binding(get: { show.guessMode }, set: { mode in update { $0.setGuessMode(mode) } })) {
+                ForEach(AwardShow.GuessMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 240)
+            .disabled(!show.canChangeGuessMode)
+            .help(show.canChangeGuessMode ? "Winner: chat names who wins (+1). Number: chat guesses the winner's number (3/2/1 for the closest)."
+                  : "The mode is locked once voting opens. Run Again starts over.")
+            Button(show.isVotingOpen ? "Voting Open" : "Open Voting", systemImage: show.isVotingOpen ? "checkmark.circle.fill" : "megaphone") {
+                update { $0.openVoting() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .disabled(show.isVotingOpen)
+            Spacer()
+        }
+        .controlSize(.large)
+        if show.guessMode == .number, let answer = tile.numberAnswer {
+            LabeledContent("Chat guesses", value: answer.question)
+            LabeledContent("The answer (only you see this)", value: answer.text)
+        }
+    }
+
     // MARK: Connections
 
     private var connectionsSection: some View {
@@ -94,7 +139,7 @@ struct HostLivePane: View {
         } header: {
             Text("Connections")
         } footer: {
-            Text("Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first. Channels and the posting setting are in Settings.")
+            Text("Chat is read every 2 seconds once you press Open Voting, until the reveal; Reveal reads it once more first. Channels and the posting setting are in Settings.")
         }
     }
 
@@ -170,15 +215,30 @@ struct HostLivePane: View {
                     }
                 }
                 .frame(maxWidth: 220)
-                TextField("Their pick", text: $pick, prompt: Text("A name or @mention"))
+                TextField("Their pick", text: $pick, prompt: Text(isNumberRound ? "A number, like 1,500 or 1.5k" : "A name or @mention"))
                     .labelsHidden()
                     .onSubmit(submit)
                 Button("Add", action: submit)
-                    .disabled(voterID == nil || pick.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(voterID == nil || pick.trimmingCharacters(in: .whitespaces).isEmpty || !session.show.isVotingOpen)
+            }
+            if !session.show.isVotingOpen {
+                Label("Press Open Voting to start taking guesses.", systemImage: "lock")
+                    .foregroundStyle(.secondary)
             }
             if let feedback {
                 Label(feedback.text, systemImage: feedback.matched ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundStyle(feedback.matched ? .green : .red)
+            }
+            let guesses = session.show.numberGuesses.sorted { session.show.name(of: $0.key) < session.show.name(of: $1.key) }
+            ForEach(guesses, id: \.key) { voter, guess in
+                LabeledContent {
+                    Text(AwardShow.format(guess)).monospacedDigit()
+                } label: {
+                    HStack(spacing: 6) {
+                        AvatarCircle(userID: voter, name: session.show.name(of: voter), colorID: voter, size: 20)
+                        Text(session.show.name(of: voter))
+                    }
+                }
             }
             let votes = session.show.votes.sorted { session.show.name(of: $0.key) < session.show.name(of: $1.key) }
             ForEach(votes, id: \.key) { voter, pick in
@@ -196,9 +256,11 @@ struct HostLivePane: View {
             }
         } header: {
             let award = session.show.predicting.flatMap { session.show.tile($0)?.award.name } ?? "this award"
-            Text("Predictions for \(award) (\(session.show.votes.count))")
+            Text("\(isNumberRound ? "Number guesses" : "Predictions") for \(award) (\(session.show.votesIn.count))")
         } footer: {
-            Text("Type a pick for someone who isn't in chat. Typed picks are matched the same way chat messages are: a display name or an @mention. A newer pick replaces the voter's earlier one.")
+            Text(isNumberRound
+                 ? "Type a guess for someone who isn't in chat. It's read the same way chat messages are: the first number in it (1,500 · 1.5k · 42%). A newer guess replaces the voter's earlier one."
+                 : "Type a pick for someone who isn't in chat. Typed picks are matched the same way chat messages are: a display name or an @mention. A newer pick replaces the voter's earlier one.")
         }
     }
 
@@ -250,7 +312,7 @@ struct HostLivePane: View {
                 Button("Open") { update { $0.select(tile.id) } }
                     .disabled(session.show.predicting != nil)
             case .predicting:
-                Text("Taking predictions").foregroundStyle(.orange)
+                Text(session.show.isVotingOpen ? "Taking predictions" : "Voting not open").foregroundStyle(.orange)
                 Button("Show") { update { $0.select(tile.id) } }
             case .revealed:
                 if tile.mosts == nil {
@@ -283,9 +345,12 @@ struct HostLivePane: View {
         guard let voterID, !pick.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         var matched: String?
         update { matched = $0.enterPrediction(voterID: voterID, text: pick) }
-        feedback = matched.map { ("Counted for \($0)", true) } ?? ("Didn't match anyone", false)
+        feedback = matched.map { (isNumberRound ? "Counted \($0)" : "Counted for \($0)", true) }
+            ?? (isNumberRound ? "No number in that" : "Didn't match anyone", false)
         if matched != nil { pick = "" }
     }
+
+    private var isNumberRound: Bool { session.show.guessMode == .number }
 
     private func update(_ change: (inout ShowSession) -> Void) {
         withAnimation(.spring(duration: 0.5)) { model.updateShow(guildID: guildID, change) }

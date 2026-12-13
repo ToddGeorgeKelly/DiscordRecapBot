@@ -183,6 +183,8 @@ private struct StageTile: View {
         .minimumScaleFactor(0.6)
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 60, maxHeight: 130)
+        // A revealed Both tile has an extra row, so it keeps its natural height and the column shares out the rest.
+        .fixedSize(horizontal: false, vertical: tile.state == .revealed && (tile.isSplit || tile.isSweep))
         .background(background, in: .rect(cornerRadius: 14))
         .overlay {
             RoundedRectangle(cornerRadius: 14)
@@ -205,18 +207,65 @@ private struct StageTile: View {
 
     @ViewBuilder
     private var winners: some View {
-                // Faces beside the names, not above, so a full column's short tiles keep their size.
-                HStack(spacing: 8) {
-                    AvatarStack(people: tile.everyWinner.map(AvatarStack.Face.init(entry:)), size: 26)
-                    Text(twemoji: tile.everyWinner.map(\.label).formatted(.list(type: .and)), size: 20)
-                        .font(.system(size: 20, weight: .bold))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                }
+        switch tile.revealLayout {
+        case .counts:
+            winnerNames(tile.everyWinner)
+        case .rates:
+            winnerNames(tile.everyWinner, stat: tile.rateWinners.first?.valueText)
+        case .split:
+            VStack(spacing: 2) {
+                sideRow(.overall, tile.winners, stat: AwardShow.format(tile.winners[0].value))
+                sideRow(.perMessage, tile.rateWinners.map(\.entry), stat: tile.rateWinners[0].valueText)
+            }
+        case .sweep:
+            winnerNames(tile.winners)
+            HStack(spacing: 8) {
+                Label(AwardShow.format(tile.winners[0].value), systemImage: StageSide.overall.icon)
+                    .foregroundStyle(StageSide.overall.color)
+                Label(tile.rateWinners[0].valueText, systemImage: StageSide.perMessage.icon)
+                    .foregroundStyle(StageSide.perMessage.color)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .lineLimit(1)
+        }
                 Text(twemoji: tile.guessersLine, size: 13)
                     .font(.system(size: 13))
                     .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.5) : .green)
                     .lineLimit(1)
+    }
+
+    /// Faces beside the names, not above, so a full column's short tiles keep their size. `stat` is a per-message rate.
+    private func winnerNames(_ entries: [Leaderboard.Entry], stat: String? = nil) -> some View {
+        HStack(spacing: 8) {
+            AvatarStack(people: entries.map(AvatarStack.Face.init(entry:)), size: 26)
+            Text(twemoji: entries.map(\.label).formatted(.list(type: .and)), size: 20)
+                .font(.system(size: 20, weight: .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+            if let stat {
+                Text(stat)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.yellow.opacity(0.85))
+            }
+        }
+    }
+
+    /// One side of a Both tile: "Σ face name 889" or "÷ face name 53%".
+    private func sideRow(_ side: StageSide, _ entries: [Leaderboard.Entry], stat: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: side.icon)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(side.color)
+                .frame(width: 14)
+            AvatarStack(people: entries.map(AvatarStack.Face.init(entry:)), size: 20)
+            Text(twemoji: entries.map(\.label).formatted(.list(type: .and)), size: 16)
+                .font(.system(size: 16, weight: .bold))
+            Spacer(minLength: 2)
+            Text(stat)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(side.color.opacity(0.85))
+        }
+        .lineLimit(1)
     }
 
     /// A revealed Server Mosts tile: the top pick and its value, where an award shows its winner and who called it.
@@ -275,14 +324,26 @@ private struct StageAward: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            EmojiImage(tile.award.emoji, size: 136)
-            Text(twemoji: tile.award.name, size: 76)
-                .font(.system(size: 76, weight: .heavy))
+        // A per-message reveal is tall, so its header is smaller once it's revealed.
+        let compact = layout != .counts && tile.state == .revealed
+        VStack(spacing: compact ? 10 : 14) {
+            EmojiImage(tile.award.emoji, size: compact ? 96 : 136)
+            Text(twemoji: tile.award.name, size: compact ? 64 : 76)
+                .font(.system(size: compact ? 64 : 76, weight: .heavy))
                 .multilineTextAlignment(.center)
-            Text(twemoji: tile.award.goesTo, size: 36)
-                .font(.system(size: 36))
+            Text(twemoji: tile.award.goesTo, size: compact ? 30 : 36)
+                .font(.system(size: compact ? 30 : 36))
                 .foregroundStyle(.white.opacity(0.7))
+            if let label = show.scoringLabel(for: tile) {
+                Text(label)
+                    .font(.system(size: 20, weight: .bold))
+                    .textCase(.uppercase)
+                    .tracking(1.5)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.25)))
+            }
             Spacer(minLength: 8)
             if tile.state != .revealed {
                 predictions
@@ -375,7 +436,7 @@ private struct StageAward: View {
             confettiStart = .now
         }
         try await Task.sleep(for: .seconds(0.9))
-        for index in show.runnersUp(for: tile.id).indices {
+        for index in 0..<runnerUpSteps {
             withAnimation(.spring(duration: 0.5, bounce: 0.25)) { phase = .runnersUp(index + 1) }
             try await Task.sleep(for: .seconds(0.3))
         }
@@ -450,22 +511,78 @@ private struct StageAward: View {
         }
     }
 
-    /// Reaction GIF Dispenser shows each person's go-to GIF with them.
-    private var playsGIFs: Bool { show.playsGIFs(tile) }
+    /// Reaction GIF Dispenser shows each person's go-to GIF with them. Not in a two-sided reveal: there's no room.
+    private var playsGIFs: Bool { show.playsGIFs(tile) && !isTwoSided }
 
+    private var layout: AwardShow.Tile.RevealLayout { tile.revealLayout }
+
+    /// Both mode with a winner each way: the reveal has two sides, so the header is shorter.
+    private var isTwoSided: Bool { layout == .split || layout == .sweep }
+
+    /// A row on stage: a board entry, with its per-message row when it's ranked by rate.
+    private struct RevealRow: Identifiable {
+        var entry: Leaderboard.Entry
+        var rate: RateBoard.Row?
+        var id: String { entry.id }
+
+        init(_ entry: Leaderboard.Entry) { self.entry = entry }
+        init(_ rate: RateBoard.Row) { entry = rate.entry; self.rate = rate }
+    }
+
+    /// The one-sided reveal's winners: the count winners, or the per-message ones.
+    private var soloWinners: [RevealRow] {
+        layout == .rates ? tile.rateWinners.map(RevealRow.init) : tile.winners.map(RevealRow.init)
+    }
+
+    private var soloRunnersUp: [RevealRow] {
+        layout == .rates ? show.rateRunnersUp(for: tile.id).map(RevealRow.init) : show.runnersUp(for: tile.id).map(RevealRow.init)
+    }
+
+    /// Each side of a two-sided reveal has two runners-up.
+    private var countSideRunnersUp: [Leaderboard.Entry] { Array(show.runnersUp(for: tile.id).prefix(2)) }
+    private var rateSideRunnersUp: [RateBoard.Row] { show.rateRunnersUp(for: tile.id, count: 2) }
+
+    /// How many runner-up beats the reveal plays. Both sides' runners-up come in together.
+    private var runnerUpSteps: Int {
+        isTwoSided ? max(countSideRunnersUp.count, rateSideRunnersUp.count) : soloRunnersUp.count
+    }
+
+    /// How many runners-up are showing so far.
+    private var shownRunnersUp: Int {
+        switch phase {
+        case .drumroll, .winners: 0
+        case .runnersUp(let count): count
+        case .guessers: .max
+        }
+    }
+
+    @ViewBuilder
     private var reveal: some View {
+        switch layout {
+        case .counts, .rates: soloReveal
+        case .split: splitReveal
+        case .sweep: sweepReveal
+        }
+    }
+
+    private var soloReveal: some View {
         VStack(spacing: 28) {
+            let winners = soloWinners
+            let mentioners = winners.count == 1 ? show.topMentioners(of: winners[0].entry, on: tile) : []
+            // A big rate and the mentioners row don't both fit at full size.
+            let tight = layout == .rates && !mentioners.isEmpty
             HStack(alignment: .top, spacing: 64) {
-                ForEach(tile.winners) { winner in
+                ForEach(winners) { row in
+                    let winner = row.entry
                     if let message = show.likedMessage(for: winner, on: tile) {
                         StageLikedMessage(message: message, countLabel: show.likeCountLabel(message.likes),
-                                          isShared: tile.winners.count > 1)
+                                          isShared: winners.count > 1)
                     } else if playsGIFs {
                         // The GIF beside the winner, smaller when several share the award.
-                        let isShared = tile.winners.count > 1
+                        let isShared = winners.count > 1
                         HStack(spacing: 32) {
                             StagePerson(entry: winner, size: isShared ? 110 : 140, nameSize: isShared ? 36 : 44, highlight: true,
-                                        share: show.share(for: winner, on: tile))
+                                        share: show.share(for: winner, on: tile), rate: row.rate)
                                 .frame(maxWidth: isShared ? 260 : 400)
                                 .fixedSize(horizontal: true, vertical: false)
                             StageGIF(ref: show.gif(for: winner, on: tile), width: isShared ? 300 : 440, height: isShared ? 169 : 248)
@@ -473,50 +590,287 @@ private struct StageAward: View {
                                 .shadow(color: .yellow.opacity(0.35), radius: 24)
                         }
                     } else {
-                        let size: CGFloat = switch tile.winners.count { case 1: 200; case 2: 180; default: 140 }
-                        StagePerson(entry: winner, size: size, nameSize: 48, highlight: true, share: show.share(for: winner, on: tile))
+                        let size: CGFloat = switch winners.count { case 1: tight ? 150 : 200; case 2: 180; default: 140 }
+                        StagePerson(entry: winner, size: size, nameSize: tight ? 40 : 48, highlight: true,
+                                    share: show.share(for: winner, on: tile), rate: row.rate)
                     }
                 }
             }
-            if tile.winners.count == 1, let winner = tile.winners.first {
-                let mentioners = show.topMentioners(of: winner, on: tile)
-                if !mentioners.isEmpty {
-                    StageMentioners(entries: mentioners)
-                }
+            if !mentioners.isEmpty {
+                StageMentioners(entries: mentioners)
             }
-            let runnersUp = show.runnersUp(for: tile.id)
+            let runnersUp = soloRunnersUp
             if !runnersUp.isEmpty {
                 HStack(alignment: .top, spacing: 48) {
-                    ForEach(Array(runnersUp.enumerated()), id: \.element.id) { index, entry in
-                        let shown = phase >= .runnersUp(index + 1)
+                    ForEach(Array(runnersUp.enumerated()), id: \.element.id) { index, row in
+                        let entry = row.entry
                         VStack(spacing: 10) {
                             if let message = show.likedMessage(for: entry, on: tile) {
                                 StageLikedRunnerUp(message: message, countLabel: show.likeCountLabel(message.likes))
                             } else {
-                                StagePerson(entry: entry, size: playsGIFs ? 64 : 90, nameSize: 24, highlight: false,
-                                            share: show.share(for: entry, on: tile))
+                                StagePerson(entry: entry, size: playsGIFs || tight ? 64 : 90, nameSize: 24, highlight: false,
+                                            share: show.share(for: entry, on: tile), rate: row.rate)
                             }
                             if playsGIFs {
                                 StageGIF(ref: show.gif(for: entry, on: tile), width: 220, height: 124)
                             }
                         }
-                        .opacity(shown ? 1 : 0)
-                        .offset(x: shown || reduceMotion ? 0 : 80)
+                        .modifier(StageRunnerUpEntrance(shown: index < shownRunnersUp, reduceMotion: reduceMotion))
                     }
                 }
                 .opacity(0.85)
             }
-            HStack(spacing: 16) {
-                // The faces of the names the line spells out: all of up to three, else the first two.
-                let guessers = tile.correctGuessers
-                AvatarStack(people: guessers.prefix(guessers.count <= 3 ? 3 : 2).map(AvatarStack.Face.init(person:)), size: 48)
-                Text(twemoji: tile.guessersLine, size: 32)
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.6) : .green)
-            }
-                .opacity(phase == .guessers ? 1 : 0)
-                .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
+            guessersRow
         }
+    }
+
+    /// Both mode, different winners: most overall on the left, per message on the right, each with two runners-up.
+    private var splitReveal: some View {
+        VStack(spacing: 24) {
+            HStack(alignment: .top, spacing: 0) {
+                StageSideColumn(side: .overall, winners: tile.winners, stat: countStat(tile.winners[0]),
+                                runnersUp: countSideRunnersUp.map { ($0, countRunnerUpText($0)) },
+                                shownRunnersUp: shownRunnersUp, reduceMotion: reduceMotion)
+                Rectangle()
+                    .fill(.white.opacity(0.15))
+                    .frame(width: 2, height: 500)
+                    .padding(.horizontal, 40)
+                StageSideColumn(side: .perMessage, winners: tile.rateWinners.map(\.entry), stat: rateStat(tile.rateWinners[0]),
+                                runnersUp: rateSideRunnersUp.map { ($0.entry, $0.runnerUpText) },
+                                shownRunnersUp: shownRunnersUp, reduceMotion: reduceMotion)
+            }
+            guessersRow
+        }
+    }
+
+    /// Both mode, the same winner both ways: them once, a "Sweeps both!" badge, both stats, and each side's runners-up.
+    private var sweepReveal: some View {
+        VStack(spacing: 22) {
+            VStack(spacing: 14) {
+                StageWinnerFaces(winners: tile.winners, size: 180, nameSize: 56)
+                Text("Sweeps both!")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+                    .background(LinearGradient(colors: [.yellow, .cyan], startPoint: .leading, endPoint: .trailing), in: .capsule)
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(spacing: 12) {
+                        StageSidePill(side: .overall, size: 18)
+                        StageStatBlock(stat: countStat(tile.winners[0]), color: StageSide.overall.color, bigSize: 56)
+                    }
+                    .frame(width: 440)
+                    Rectangle().fill(.white.opacity(0.15)).frame(width: 2, height: 190)
+                    VStack(spacing: 12) {
+                        StageSidePill(side: .perMessage, size: 18)
+                        StageStatBlock(stat: rateStat(tile.rateWinners[0]), color: StageSide.perMessage.color, bigSize: 56)
+                    }
+                    .frame(width: 440)
+                }
+            }
+            HStack(alignment: .top, spacing: 80) {
+                sweepRunnersUp("Runners-up · most overall", countSideRunnersUp.map { ($0, countRunnerUpText($0)) })
+                sweepRunnersUp("Runners-up · per message", rateSideRunnersUp.map { ($0.entry, $0.runnerUpText) })
+            }
+            guessersRow
+        }
+    }
+
+    @ViewBuilder
+    private func sweepRunnersUp(_ title: String, _ entries: [(Leaderboard.Entry, String)]) -> some View {
+        if !entries.isEmpty {
+            VStack(spacing: 10) {
+                Text(title)
+                    .font(.system(size: 16, weight: .bold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.white.opacity(0.45))
+                StageSmallRunnersUp(entries: entries, shown: shownRunnersUp, reduceMotion: reduceMotion)
+            }
+        }
+    }
+
+    /// A count winner's stat: the big count, then their share of the total (or the board's detail) and "out of N".
+    private func countStat(_ entry: Leaderboard.Entry) -> StageStat {
+        let share = show.share(for: entry, on: tile)
+        return StageStat(big: AwardShow.format(entry.value), caption: share == nil ? entry.detail : nil,
+                         share: share?.percentText, faint: share?.outOfText)
+    }
+
+    private func rateStat(_ row: RateBoard.Row) -> StageStat {
+        StageStat(big: row.valueText, caption: row.captionText, faint: row.detailText)
+    }
+
+    /// "412 · 11%".
+    private func countRunnerUpText(_ entry: Leaderboard.Entry) -> String {
+        AwardShow.format(entry.value) + (show.share(for: entry, on: tile).map { " · \($0.percentOnlyText)" } ?? "")
+    }
+
+    private var guessersRow: some View {
+        HStack(spacing: 16) {
+            // The faces of the names the line spells out: all of up to three, else the first two.
+            let guessers = tile.correctGuessers
+            AvatarStack(people: guessers.prefix(guessers.count <= 3 ? 3 : 2).map(AvatarStack.Face.init(person:)), size: 48)
+            Text(twemoji: tile.stageGuessersLine, size: 32)
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.6) : .green)
+        }
+            .opacity(phase == .guessers ? 1 : 0)
+            .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
+    }
+}
+
+/// A runner-up slides in from the right when their beat comes.
+private struct StageRunnerUpEntrance: ViewModifier {
+    let shown: Bool
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(x: shown || reduceMotion ? 0 : 80)
+    }
+}
+
+/// The two ways to win in Both mode.
+private enum StageSide {
+    case overall, perMessage
+
+    var title: String { self == .overall ? "Most overall" : "Per message" }
+    var icon: String { self == .overall ? "sum" : "divide" }
+    var color: Color { self == .overall ? .yellow : .cyan }
+}
+
+/// "Σ MOST OVERALL" or "÷ PER MESSAGE" in its side's color.
+private struct StageSidePill: View {
+    let side: StageSide
+    var size: CGFloat = 22
+
+    var body: some View {
+        Label(side.title, systemImage: side.icon)
+            .font(.system(size: size, weight: .bold))
+            .textCase(.uppercase)
+            .tracking(1.2)
+            .foregroundStyle(side.color)
+            .padding(.horizontal, size * 0.7)
+            .padding(.vertical, size * 0.3)
+            .background(side.color.opacity(0.14), in: .capsule)
+    }
+}
+
+/// Under a winner: a big number, a line under it, their share of the total, and a faint raw line, each optional.
+private struct StageStat {
+    var big: String
+    var caption: String? = nil
+    var share: String? = nil
+    var faint: String? = nil
+}
+
+private struct StageStatBlock: View {
+    let stat: StageStat
+    let color: Color
+    var bigSize: CGFloat = 64
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(stat.big)
+                .font(.system(size: bigSize, weight: .heavy, design: .rounded))
+                .foregroundStyle(color)
+            if let caption = stat.caption {
+                Text(twemoji: caption, size: bigSize * 0.4)
+                    .font(.system(size: bigSize * 0.4, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            if let share = stat.share {
+                Text(twemoji: share, size: bigSize * 0.34)
+                    .font(.system(size: bigSize * 0.34, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.top, 4)
+            }
+            if let faint = stat.faint {
+                Text(faint)
+                    .font(.system(size: bigSize * 0.28))
+                    .foregroundStyle(.white.opacity(0.38))
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
+
+/// The winners' faces with a yellow ring and their names under them. Tied winners sit side by side, smaller.
+private struct StageWinnerFaces: View {
+    let winners: [Leaderboard.Entry]
+    let size: CGFloat
+    let nameSize: CGFloat
+
+    var body: some View {
+        let faceSize = winners.count > 1 ? size * 0.7 : size
+        VStack(spacing: size * 0.09) {
+            HStack(spacing: 24) {
+                ForEach(winners) { winner in
+                    AvatarCircle(userID: winner.people.count == 1 ? winner.people[0] : nil, name: winner.label,
+                                 colorID: winner.id, size: faceSize)
+                        .overlay { Circle().strokeBorder(.yellow, lineWidth: 6) }
+                        .shadow(color: .yellow.opacity(0.5), radius: 24)
+                }
+            }
+            Text(twemoji: winners.map(\.label).formatted(.list(type: .and)), size: nameSize)
+                .font(.system(size: nameSize, weight: .heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+    }
+}
+
+/// One side of a Both reveal: the side's pill, its winners, their stat, and that side's runners-up.
+private struct StageSideColumn: View {
+    let side: StageSide
+    let winners: [Leaderboard.Entry]
+    let stat: StageStat
+    let runnersUp: [(Leaderboard.Entry, String)]
+    let shownRunnersUp: Int
+    let reduceMotion: Bool
+
+    var body: some View {
+        VStack(spacing: 18) {
+            StageSidePill(side: side)
+            StageWinnerFaces(winners: winners, size: 170, nameSize: 52)
+            StageStatBlock(stat: stat, color: side.color)
+            StageSmallRunnersUp(entries: runnersUp, shown: shownRunnersUp, reduceMotion: reduceMotion)
+                .padding(.top, 14)
+        }
+        .frame(width: 720)
+    }
+}
+
+/// Runners-up in a row, each a small face beside their name and stat line.
+private struct StageSmallRunnersUp: View {
+    let entries: [(Leaderboard.Entry, String)]
+    let shown: Int
+    let reduceMotion: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 28) {
+            ForEach(Array(entries.enumerated()), id: \.element.0.id) { index, item in
+                let (entry, stat) = item
+                HStack(spacing: 10) {
+                    AvatarCircle(userID: entry.people.count == 1 ? entry.people[0] : nil, name: entry.label, colorID: entry.id, size: 48)
+                        .overlay { Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(twemoji: entry.label, size: 22)
+                            .font(.system(size: 22, weight: .semibold))
+                        Text(stat)
+                            .font(.system(size: 18))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .fixedSize()
+                }
+                .modifier(StageRunnerUpEntrance(shown: index < shown, reduceMotion: reduceMotion))
+            }
+        }
+        .opacity(0.85)
     }
 }
 
@@ -1044,6 +1398,8 @@ private struct StagePerson: View {
     let nameSize: CGFloat
     let highlight: Bool
     var share: ShareOfTotal.Share? = nil
+    /// Their per-message row, when the award is scored per message: a winner shows the big rate, a runner-up its short line.
+    var rate: RateBoard.Row? = nil
 
     var body: some View {
         VStack(spacing: size * 0.08) {
@@ -1053,10 +1409,15 @@ private struct StagePerson: View {
             Text(twemoji: entry.label, size: nameSize)
                 .font(.system(size: nameSize, weight: highlight ? .heavy : .semibold))
                 .lineLimit(1)
-            Text(AwardShow.format(entry.value) + (entry.detail.map { " · \($0)" } ?? ""))
-                .font(.system(size: nameSize * 0.6))
-                .foregroundStyle(.white.opacity(0.65))
-                .lineLimit(1)
+            if let rate, highlight {
+                StageStatBlock(stat: StageStat(big: rate.valueText, caption: rate.captionText, faint: rate.detailText),
+                               color: .yellow, bigSize: nameSize * 1.6)
+            } else {
+                Text(rate?.runnerUpText ?? AwardShow.format(entry.value) + (entry.detail.map { " · \($0)" } ?? ""))
+                    .font(.system(size: nameSize * 0.6))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
             if let share {
                 // Runners-up skip "out of": it's the same total as the winner's, right above them.
                 let percentSize = nameSize * (highlight ? 0.46 : 0.55)
@@ -1429,6 +1790,85 @@ extension StagePreviewData {
         session.reveal()
         return session
     }
+}
+
+extension StagePreviewData {
+    /// A show scored `mode` at 100+ messages. Night Owl: Alice has the most late-night messages, Bob the best share of
+    /// his. Early Bird: Alice sweeps both. Conversation Starter: Bob gets the most replies per message. Fred and Gina
+    /// guess before each reveal.
+    static func scoringSession(_ mode: ScoringSettings.Mode, revealing awardIDs: [String],
+                               mentioners: Mentioners = Mentioners()) -> ShowSession {
+        let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
+        var users: [String: ArchivedUser] = [:]
+        for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
+        let values: [String: [Double]] = [
+            "messages": [2000, 777, 561, 400, 1200, 60, 30],
+            "nightOwl": [889, 412, 230, 152, 376, 50, 20],
+            "earlyBird": [700, 200, 120, 40, 150, 10, 5],
+            "repliesReceived": [2400, 1088, 505, 320, 700, 30, 10],
+            "mentionsReceived": [1900, 600, 380, 120, 300, 20, 10],
+        ]
+        let boardIDs = Set(Award.all.map(\.boardID)).union(values.keys)
+        let boards = boardIDs.sorted().map { boardID in
+            let row = values[boardID] ?? names.indices.map { Double(70 - $0 * 9) }
+            return Leaderboard(id: boardID, title: boardID, blurb: "", category: .activity,
+                               entries: zip(names, row).sorted { $0.1 > $1.1 }.map { name, value in
+                                   Leaderboard.Entry(id: name, label: name.capitalized, value: value, people: [name])
+                               })
+        }
+        var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
+                                                  mentioners: mentioners, shares: ShareOfTotal(boards: boards),
+                                                  scoring: ScoringSettings(mode: mode)),
+                                  haikus: [])
+        for awardID in awardIDs {
+            session.select(awardID)
+            session.enterPrediction(voterID: "fred", text: "alice")
+            session.enterPrediction(voterID: "gina", text: "bob")
+            session.reveal()
+        }
+        return session
+    }
+}
+
+#Preview("Per message reveal") {
+    StageContent(session: StagePreviewData.scoringSession(.perMessage, revealing: ["starter"]), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Most Wanted reveal, per message") {
+    StageContent(session: StagePreviewData.scoringSession(.perMessage, revealing: ["most_wanted"], mentioners: StagePreviewData.mentioners),
+                 serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Both reveal, two winners") {
+    StageContent(session: StagePreviewData.scoringSession(.both, revealing: ["night_owl"]), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Both reveal, two winners, as posted") {
+    StageContent(session: StagePreviewData.scoringSession(.both, revealing: ["night_owl"]), serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Both reveal, sweep") {
+    StageContent(session: StagePreviewData.scoringSession(.both, revealing: ["early_bird"]), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Grid, Both and Per message tiles") {
+    var session = StagePreviewData.scoringSession(.both, revealing: ["yapper", "night_owl", "early_bird"])
+    session.backToGrid()
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Grid, Per message tiles") {
+    var session = StagePreviewData.scoringSession(.perMessage, revealing: ["yapper", "night_owl", "starter"])
+    session.backToGrid()
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
 }
 
 #Preview("Avatar frames") {

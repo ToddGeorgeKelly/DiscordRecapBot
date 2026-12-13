@@ -46,6 +46,8 @@ nonisolated struct ServerResults: Sendable {
     private var allMostLikedBoard: Leaderboard?
     /// Everyone's favorite emoji and GIF for their `!recap` slide, NSFW channels left out.
     private(set) var recapFavorites: [String: PersonalRecap.Favorites] = [:]
+    /// The host's pick among each person's tied favorite GIFs: GIF key by user ID. Ignored once the GIF isn't tied.
+    private(set) var gifPicks: [String: String] = [:]
     /// Server-wide totals for "17% of all messages", summed before hidden people are taken out.
     private var shareTotals = ShareOfTotal()
 
@@ -56,8 +58,10 @@ nonisolated struct ServerResults: Sendable {
 
     init(archive: ServerArchive, omitted: Set<String>, omitsFormerMembers: Bool = false, nsfwOverride: Set<String>?,
          awardSettings: AwardSettings = AwardSettings(), customAwards: CustomAwardSettings = CustomAwardSettings(),
-         gameRoleIDs: Set<String> = [], mostsExcludedChannelIDs: Set<String> = [], likeRule: LikeRule = LikeRule()) {
+         gameRoleIDs: Set<String> = [], mostsExcludedChannelIDs: Set<String> = [], likeRule: LikeRule = LikeRule(),
+         gifPicks: [String: String] = [:]) {
         self.archive = archive
+        self.gifPicks = gifPicks
         mostsCounts = ServerMosts.Counts(archive: archive, timeZone: .current)
         self.gameRoleIDs = gameRoleIDs
         self.mostsExcludedChannelIDs = mostsExcludedChannelIDs
@@ -80,6 +84,11 @@ nonisolated struct ServerResults: Sendable {
         likeRule = rule
         recountLikes()
         setOmitted(omitted)
+    }
+
+    /// Makes this GIF the person's favorite while it's tied for their most posted; nil goes back to the first posted.
+    mutating func setGIFPick(_ key: String?, for userID: String) {
+        gifPicks[userID] = key
     }
 
     /// NSFW channels are left out so the quoted message is safe for the main show.
@@ -201,7 +210,8 @@ nonisolated struct ServerResults: Sendable {
                   customAwards: store.customAwards(guildID: archive.guildID),
                   gameRoleIDs: store.gameRoleIDs(guildID: archive.guildID),
                   mostsExcludedChannelIDs: store.mostsExcludedChannelIDs(guildID: archive.guildID),
-                  likeRule: store.likeRule(guildID: archive.guildID))
+                  likeRule: store.likeRule(guildID: archive.guildID),
+                  gifPicks: store.gifPicks(guildID: archive.guildID))
     }
 
     /// Reapplies any settings the host saved while these results were being built. Doesn't recompute the main leaderboards.
@@ -222,6 +232,7 @@ nonisolated struct ServerResults: Sendable {
         if results.likeRule != likeRule { results.setLikeRule(likeRule) }
         results.setAwardSettings(store.awardSettings(guildID: guildID))
         results.setCustomAwards(store.customAwards(guildID: guildID))
+        results.gifPicks = store.gifPicks(guildID: guildID)
         return results
     }
 }
@@ -428,6 +439,18 @@ final class RecapModel {
             try store.saveLikeRule(rule, guildID: guildID)
         } catch {
             errorMessage = "Couldn't save the like rule: \(error.localizedDescription)"
+        }
+    }
+
+    /// Saves the host's pick among someone's tied favorite GIFs; the Recaps page and `!recap` use it right away.
+    func setGIFPick(_ key: String?, userID: String, guildID: String) {
+        guard var picks = results[guildID]?.gifPicks else { return }
+        results[guildID]?.setGIFPick(key, for: userID)
+        picks[userID] = key
+        do {
+            try store.saveGIFPicks(picks, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the favorite GIF pick: \(error.localizedDescription)"
         }
     }
 

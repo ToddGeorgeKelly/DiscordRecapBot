@@ -54,6 +54,26 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
         var emojiCount = 0
         var gif: GIFRef?
         var gifCount = 0
+        /// Every GIF tied with `gif` for most posted, first posted first (the default favorite leads). Empty without a tie.
+        var tiedGIFs: [GIFRef] = []
+
+        /// Whether the host can pick between several equally posted GIFs.
+        var hasGIFTie: Bool { tiedGIFs.count > 1 }
+
+        /// The Recaps page's hint on a tied GIF, e.g. "1 of 3 tied · click to pick". Nil without a tie.
+        var gifTieBadge: String? {
+            guard hasGIFTie, let index = tiedGIFs.firstIndex(where: { $0.key == gif?.key }) else { return nil }
+            return "\(index + 1) of \(tiedGIFs.count) tied · click to pick"
+        }
+
+        /// These favorites with the host's pick as the GIF, when it's one of the tied GIFs. Otherwise (no pick, no tie,
+        /// or a pick that's stopped being tied) they're unchanged, so the first posted stays the favorite.
+        func pickingGIF(_ key: String?) -> Favorites {
+            guard let key, let picked = tiedGIFs.first(where: { $0.key == key }) else { return self }
+            var favorites = self
+            favorites.gif = picked
+            return favorites
+        }
     }
 
     var userID: String
@@ -186,7 +206,8 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
 
     /// Everyone's favorite emoji and GIF, by user ID, from messages outside `excludedChannels`. Bots are left out.
     /// Emoji: each message it's typed in, plus each reaction they added with it (when the scan read reactors).
-    /// Ties go to the emoji's key. GIF: most posts, then the one they posted first, then by key.
+    /// Ties go to the emoji's key. GIF: most posts, then the one they posted first, then by key; GIFs tied on posts are
+    /// listed in `tiedGIFs` so the host can pick (see `ServerResults.gifPicks`).
     static func favorites(in archive: ServerArchive, excludingChannels excluded: Set<String>) -> [String: Favorites] {
         func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
         var emoji: [String: [String: (label: String, count: Int)]] = [:]
@@ -223,12 +244,14 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
             favorites[person, default: Favorites()].emojiCount = best.value.count
         }
         for (person, counts) in gifs {
-            guard let best = counts.min(by: { ($1.value.count, $0.value.first, $0.key) < ($0.value.count, $1.value.first, $1.key) })
-            else { continue }
-            let tally = best.value
-            favorites[person, default: Favorites()].gif = GIFRef(key: best.key, label: tally.gif.label, link: tally.gif.link,
-                                                                 sources: tally.sources)
-            favorites[person, default: Favorites()].gifCount = tally.count
+            let ranked = counts.sorted { ($1.value.count, $0.value.first, $0.key) < ($0.value.count, $1.value.first, $1.key) }
+            guard let top = ranked.first?.value.count else { continue }
+            let tied = ranked.prefix { $0.value.count == top }.map { key, tally in
+                GIFRef(key: key, label: tally.gif.label, link: tally.gif.link, sources: tally.sources)
+            }
+            favorites[person, default: Favorites()].gif = tied.first
+            favorites[person, default: Favorites()].gifCount = top
+            favorites[person, default: Favorites()].tiedGIFs = tied.count > 1 ? tied : []
         }
         return favorites
     }
@@ -253,7 +276,7 @@ nonisolated extension ServerResults {
             recap.likedMessage = liked
             recap.likeCountLabel = mostLiked.rule.countLabel(liked.likes)
         }
-        recap.favorites = recapFavorites[userID] ?? PersonalRecap.Favorites()
+        recap.favorites = (recapFavorites[userID] ?? PersonalRecap.Favorites()).pickingGIF(gifPicks[userID])
         return recap.hasContent ? recap : nil
     }
 

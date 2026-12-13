@@ -174,6 +174,8 @@ nonisolated struct AwardShow: Sendable {
     private let mostsBoards: [Leaderboard]
     /// The GIFs the GIF slides play.
     private let gifs: ShowGIFs
+    /// Who pinged whom, for Most Wanted's reveal.
+    private let mentioners: Mentioners
     private let candidates: [Candidate]
     private let hostID: String
     private let botIDs: Set<String>
@@ -192,9 +194,10 @@ nonisolated struct AwardShow: Sendable {
     /// `serverMosts` is `ServerMosts.stats`: one Server Mosts tile per board.
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
          awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil,
-         serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs()) {
+         serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(), mentioners: Mentioners = Mentioners()) {
         self.boards = boards + afterHoursBoards
         self.gifs = gifs
+        self.mentioners = mentioners
         mostsBoards = serverMosts.filter { !$0.entries.isEmpty }
         self.awardSettings = awardSettings
         self.maxAwardsPerPerson = maxAwardsPerPerson
@@ -384,6 +387,17 @@ nonisolated struct AwardShow: Sendable {
         case .leastAllowingZero: board.entries.reversed()
         }
         return Array(ordered.filter { !winnerIDs.contains($0.id) && out.isDisjoint(with: $0.people) }.prefix(count))
+    }
+
+    // MARK: Most Wanted
+
+    /// The board behind Most Wanted (and any renamed copy of it).
+    static let mentionsReceivedBoardID = "mentionsReceived"
+
+    /// Who pinged a Most Wanted winner the most: the top three, hidden people left out. Empty on other tiles.
+    func topMentioners(of winner: Leaderboard.Entry, on tile: Tile) -> [Leaderboard.Entry] {
+        guard tile.award.boardID == Self.mentionsReceivedBoardID, !tile.isMosts, winner.people.count == 1 else { return [] }
+        return mentioners.top(for: winner.people[0], hiding: hidden)
     }
 
     // MARK: GIFs

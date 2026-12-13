@@ -8,6 +8,8 @@ struct LeaderboardView: View {
     var award: Award? = nil
     /// Individual messages shown under the ranking, e.g. the longest ones for an average-length award.
     var singleMessages: Leaderboard? = nil
+    /// Most Wanted's "pinged most by": who @mentioned the winner most. Avatars come from the `stageAvatars` environment.
+    var topMentioners: [Leaderboard.Entry] = []
 
     typealias Order = Leaderboard.Order
 
@@ -84,11 +86,34 @@ struct LeaderboardView: View {
                 }
                 .font(.title2.weight(.semibold))
                 .padding(.top, 4)
+                if !topMentioners.isEmpty {
+                    mentioners
+                }
             } else {
                 Text("No winner yet").font(.title2).foregroundStyle(.secondary)
             }
             Text("\(board.title): \(board.blurb)").font(.callout).foregroundStyle(.secondary)
         }
+    }
+
+    private var mentioners: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Pinged most by").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                ForEach(topMentioners) { entry in
+                    HStack(spacing: 8) {
+                        AvatarCircle(userID: entry.people.first, name: entry.label, colorID: entry.id, size: 28)
+                        Text(twemoji: entry.label).lineLimit(1)
+                        Text(format(entry.value)).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 3)
+                    .padding(.trailing, 12)
+                    .padding(.vertical, 3)
+                    .background(.quaternary, in: .capsule)
+                }
+            }
+        }
+        .padding(.top, 2)
     }
 
     private var chart: some View {
@@ -218,4 +243,22 @@ struct LeaderboardView: View {
                 .init(id: "m3", label: "Alice", value: 996, detail: "Patch notes for the server rules, version 4"),
             ]))
     .frame(width: 700, height: 900)
+}
+
+#Preview("Most Wanted") {
+    LeaderboardView(
+        board: Leaderboard(
+            id: "mentionsReceived", title: "Got @'d", blurb: "Who gets pinged the most.", category: .activity,
+            entries: [
+                .init(id: "alice", label: "Alice", value: 212, people: ["alice"]),
+                .init(id: "bob", label: "Bob", value: 140, people: ["bob"]),
+                .init(id: "carl", label: "Carl", value: 77, people: ["carl"]),
+            ]),
+        award: Award.all.first { $0.id == "most_wanted" },
+        topMentioners: [
+            .init(id: "bob", label: "Bob", value: 48, people: ["bob"]),
+            .init(id: "max", label: "Maximilian Fairweather", value: 31, people: ["max"]),
+            .init(id: "carl", label: "Carl", value: 17, people: ["carl"]),
+        ])
+    .frame(width: 700, height: 700)
 }

@@ -24,6 +24,13 @@ struct ContentView: View {
         }
     }
 
+    /// Who pinged the winner most, on a Most Wanted page; empty on every other page.
+    private func topMentioners(on board: Leaderboard) -> [Leaderboard.Entry] {
+        guard let results, let award = selectedAward, award.boardID == AwardShow.mentionsReceivedBoardID,
+              let winner = award.winner(in: [board])?.people.first else { return [] }
+        return results.mentioners.top(for: winner, hiding: results.hidden)
+    }
+
     var body: some View {
         NavigationSplitView {
             SidebarView(model: model, selection: $selection)
@@ -72,8 +79,11 @@ struct ContentView: View {
             } else if let board = selectedBoard {
                 // New identity per selection so the Most/Least toggle resets to the award's direction.
                 LeaderboardView(board: board, award: selectedAward,
-                                singleMessages: results?.boards.first { $0.id == selectedAward?.singleMessageBoardID })
+                                singleMessages: results?.boards.first { $0.id == selectedAward?.singleMessageBoardID },
+                                topMentioners: topMentioners(on: board))
                     .id(selection)
+                    .environment(\.stageAvatars, StageAvatars(guildID: selection?.guildID ?? "", users: results?.archive.users ?? [:],
+                                                               cache: .standard))
             } else if model.savedServers.isEmpty {
                 SetupGuideView()
             } else {

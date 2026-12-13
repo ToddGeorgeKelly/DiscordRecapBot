@@ -454,6 +454,12 @@ private struct StageAward: View {
                     }
                 }
             }
+            if tile.winners.count == 1, let winner = tile.winners.first {
+                let mentioners = show.topMentioners(of: winner, on: tile)
+                if !mentioners.isEmpty {
+                    StageMentioners(entries: mentioners)
+                }
+            }
             let runnersUp = show.runnersUp(for: tile.id)
             if !runnersUp.isEmpty {
                 HStack(alignment: .top, spacing: 48) {
@@ -476,6 +482,40 @@ private struct StageAward: View {
                 .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.6) : .green)
                 .opacity(phase == .guessers ? 1 : 0)
                 .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
+        }
+    }
+}
+
+/// Most Wanted's "pinged most by": the people who @mentioned the winner most, each with their count.
+private struct StageMentioners: View {
+    let entries: [Leaderboard.Entry]
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Pinged most by")
+                .font(.system(size: 22, weight: .bold))
+                .textCase(.uppercase)
+                .foregroundStyle(.white.opacity(0.5))
+            HStack(spacing: 20) {
+                ForEach(entries) { entry in
+                    HStack(spacing: 14) {
+                        AvatarCircle(userID: entry.people.first, name: entry.label, colorID: entry.id, size: 52)
+                        // Capped so three long names still fit across the stage.
+                        Text(twemoji: entry.label, size: 28)
+                            .font(.system(size: 28, weight: .semibold))
+                            .lineLimit(1)
+                            .frame(maxWidth: 380)
+                        Text(AwardShow.format(entry.value))
+                            .font(.system(size: 28, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.yellow)
+                    }
+                    .fixedSize()
+                    .padding(.leading, 8)
+                    .padding(.trailing, 24)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.08), in: .capsule)
+                }
+            }
         }
     }
 }
@@ -662,7 +702,7 @@ extension EnvironmentValues {
 
 /// A person's avatar, loaded from the cache in the background (or right away in a snapshot). Initials on a steady color show until it loads,
 /// and stay when there's no avatar, no saved profile (archives from before avatars need a rescan), or the download fails.
-private struct AvatarCircle: View {
+struct AvatarCircle: View {
     /// Nil for a pair, which always shows initials.
     let userID: String?
     let name: String
@@ -675,6 +715,7 @@ private struct AvatarCircle: View {
     var body: some View {
         Text(AwardShow.initials(name))
             .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(StagePerson.color(for: colorID).gradient, in: .circle)
             .overlay {
@@ -910,6 +951,19 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Most Wanted reveal") {
+    StageContent(session: StagePreviewData.session(revealing: "most_wanted", mentioners: StagePreviewData.mentioners),
+                 serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Most Wanted reveal, as posted") {
+    StageContent(session: StagePreviewData.session(revealing: "most_wanted", mentioners: StagePreviewData.mentioners),
+                 serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
 #Preview("Scoreboard") {
     var session = StagePreviewData.session(revealing: "yapper")
     session.startFinale()
@@ -1028,7 +1082,8 @@ enum StagePreviewData {
     }
 
     /// `mosts` fills the Server Mosts column; `gifs` are what the GIF slides play.
-    static func session(revealing awardID: String? = nil, mosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs()) -> ShowSession {
+    static func session(revealing awardID: String? = nil, mosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(),
+                        mentioners: Mentioners = Mentioners()) -> ShowSession {
         let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
         var users: [String: ArchivedUser] = [:]
         for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
@@ -1039,7 +1094,7 @@ enum StagePreviewData {
                         })
         }
         var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
-                                                  serverMosts: mosts, gifs: gifs), haikus: [])
+                                                  serverMosts: mosts, gifs: gifs, mentioners: mentioners), haikus: [])
         if let awardID {
             session.select(awardID)
             session.enterPrediction(voterID: "bob", text: "alice")
@@ -1048,5 +1103,25 @@ enum StagePreviewData {
             session.reveal()
         }
         return session
+    }
+}
+
+extension StagePreviewData {
+    /// Alice (the preview's Most Wanted) pinged most by Bob, Maximilian, and Carl.
+    static var mentioners: Mentioners {
+        let start = Date(timeIntervalSince1970: 1_772_582_400)
+        var archive = ServerArchive(guildID: "g", guildName: "The Group Chat", rangeStart: start, rangeEnd: start.addingTimeInterval(86400))
+        for (id, name) in [("alice", "Alice"), ("bob", "Bob"), ("carl", "Carl"), ("max", "Maximilian Fairweather")] {
+            archive.users[id] = ArchivedUser(id: id, displayName: name, isBot: false)
+        }
+        let pings = [("bob", 48), ("max", 31), ("carl", 17)]
+        archive.messages = pings.flatMap { author, count in
+            (0..<count).map { index in
+                ArchivedMessage(id: "\(author)\(index)", channelID: "general", authorID: author, timestamp: start, content: "@alice",
+                                attachmentCount: 0, stickerCount: 0, mentionedUserIDs: ["alice"], replyToAuthorID: nil,
+                                isEdited: false, isPinned: false, reactions: [])
+            }
+        }
+        return Mentioners(archive: archive)
     }
 }

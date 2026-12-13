@@ -8,6 +8,8 @@ nonisolated struct ServerResults: Sendable {
     let archive: ServerArchive
     private let allBoards: [Leaderboard]
     private let allHaikus: [Haiku.Found]
+    /// Who pinged whom, for Most Wanted's "pinged most by".
+    let mentioners: Mentioners
     private var allAfterHoursBoards: [Leaderboard] = []
     /// The host's own picks.
     private(set) var omitted: Set<String> = []
@@ -49,6 +51,7 @@ nonisolated struct ServerResults: Sendable {
         self.mostsExcludedChannelIDs = mostsExcludedChannelIDs
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
+        mentioners = Mentioners(archive: archive)
         self.omitted = omitted
         self.omitsFormerMembers = omitsFormerMembers
         self.awardSettings = awardSettings
@@ -97,7 +100,7 @@ nonisolated struct ServerResults: Sendable {
     func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil) -> AwardShow {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
                              awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson,
-                             serverMosts: serverMosts.stats, gifs: serverMosts.gifs)
+                             serverMosts: serverMosts.stats, gifs: serverMosts.gifs, mentioners: mentioners)
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }

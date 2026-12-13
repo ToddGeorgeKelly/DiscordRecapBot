@@ -298,7 +298,7 @@ struct ShowGIFsTests {
 
     @Test func theMostPostedGIFPostLinksTheGIFsSoDiscordPlaysThem() {
         var session = ShowSession(show: gifShow(), haikus: [])
-        session.select("mosts-topGIFs")
+        session.selectAndOpenVoting("mosts-topGIFs")
         let post = SlidePost(id: 0, slide: .awardRevealed("mosts-topGIFs"), session: session, channelID: "c1", channelName: "general")
 
         #expect(post.content == """
@@ -310,7 +310,7 @@ struct ShowGIFsTests {
 
     @Test func theGIFAwardPostLinksEachPersonsGoToGIF() {
         var session = ShowSession(show: gifShow(), haikus: [])
-        session.select("gif")
+        session.selectAndOpenVoting("gif")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.reveal()
         let post = SlidePost(id: 0, slide: .awardRevealed("gif"), session: session, channelID: "c1", channelName: "general")

@@ -164,7 +164,7 @@ struct AwardCapTests {
 
     @Test func aPredictionForTheCappedPersonIsWrong() {
         var show = cappedShow(limit: 1)
-        show.open("yapper")
+        show.openWithVoting("yapper")
         show.receive(authorID: "dana", content: "alice", at: .now)
         show.receive(authorID: "eve", content: "bob", at: .now)
         show.reveal()

@@ -18,7 +18,7 @@ struct ShowSessionTests {
     /// A show where Bob predicted the Yapper award and it was revealed, so the scoreboard has someone on it.
     func votedSession(haikus: [Haiku.Found] = []) -> ShowSession {
         var session = session(haikus: haikus)
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.reveal()
         session.backToGrid()
@@ -52,12 +52,12 @@ struct ShowSessionTests {
         let ids = session.show.tiles.flatMap(\.tiles).map(\.id)
         #expect(ids.count == 5)
         #expect(session.show.progress == "5 awards tonight")
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         #expect(session.show.progress == "5 awards tonight", "a predicting tile isn't revealed yet")
         session.reveal()
         #expect(session.show.progress == "1 of 5 awards revealed")
         for id in ids {
-            session.select(id)
+            session.selectAndOpenVoting(id)
             session.reveal()
             session.backToGrid()
         }
@@ -69,7 +69,7 @@ struct ShowSessionTests {
                              users: game.users, hidden: [], hostID: "host")
         var session = ShowSession(show: show, haikus: [])
         #expect(session.show.progress == "1 award tonight")
-        session.select("weekend")
+        session.selectAndOpenVoting("weekend")
         session.reveal()
         #expect(session.show.progress == "The award is revealed")
     }
@@ -87,7 +87,7 @@ struct ShowSessionTests {
     @Test func pickingAnUnrunTileOpensVotesAndZoomsIn() {
         var session = session()
         #expect(session.screen == .grid)
-        do { let result = session.select("yapper"); #expect(result) }
+        do { let result = session.selectAndOpenVoting("yapper"); #expect(result) }
         #expect(session.screen == .award("yapper"))
         #expect(session.show.predicting == "yapper")
         #expect(session.currentTile?.state == .predicting)
@@ -95,42 +95,42 @@ struct ShowSessionTests {
 
     @Test func leavingAnUnrevealedAwardClosesItsVotesSoOtherTilesCanOpen() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.backToGrid()
         #expect(session.screen == .grid)
         #expect(session.show.predicting == nil, "going back closes the votes")
         #expect(session.show.tile("yapper")?.state == .notRun)
-        do { let result = session.select("weekend"); #expect(result) }
+        do { let result = session.selectAndOpenVoting("weekend"); #expect(result) }
         #expect(session.screen == .award("weekend"))
         #expect(session.show.votes.isEmpty, "another award starts with no guesses")
     }
 
     @Test func reopeningALeftAwardBringsBackItsGuesses() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.backToGrid()
-        session.select("weekend")
+        session.selectAndOpenVoting("weekend")
         session.backToGrid()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         #expect(session.show.predicting == "yapper")
         #expect(session.show.votes == ["bob": "alice"])
     }
 
     @Test func runAgainForgetsTheSavedGuessesOfALeftAward() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.backToGrid()
         session.runAgain("yapper")
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         #expect(session.show.votes.isEmpty)
     }
 
     @Test func startingTheFinaleClosesOpenVotes() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.startFinale()
         #expect(session.show.predicting == nil)
         #expect(session.show.tile("yapper")?.state == .notRun)
@@ -138,10 +138,10 @@ struct ShowSessionTests {
 
     @Test func aRevealedTileCanBeViewedAgainWithoutReopeningVotes() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.reveal()
         session.backToGrid()
-        do { let result = session.select("yapper"); #expect(result) }
+        do { let result = session.selectAndOpenVoting("yapper"); #expect(result) }
         #expect(session.screen == .award("yapper"))
         #expect(session.currentTile?.state == .revealed)
         #expect(session.show.predicting == nil)
@@ -149,11 +149,11 @@ struct ShowSessionTests {
 
     @Test func revealOnlyWorksOnThePredictingAwardScreen() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.backToGrid()
         session.reveal()
         #expect(session.show.tile("yapper")?.state == .notRun, "no reveal from the grid")
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.reveal()
         #expect(session.currentTile?.state == .revealed)
         #expect(session.screen == .award("yapper"))
@@ -161,7 +161,7 @@ struct ShowSessionTests {
 
     @Test func runAgainFromTheGridResetsTheTile() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.reveal()
         session.backToGrid()
         session.runAgain("yapper")
@@ -169,14 +169,15 @@ struct ShowSessionTests {
         #expect(session.screen == .grid)
     }
 
-    @Test func runAgainOnTheAwardScreenReopensVotes() {
+    @Test func runAgainOnTheAwardScreenPutsItBackInPlayWithVotesClosed() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.reveal()
         session.runAgain("yapper")
         #expect(session.screen == .award("yapper"))
         #expect(session.currentTile?.state == .predicting)
+        #expect(!session.show.isVotingOpen)
         #expect(session.show.votes.isEmpty)
     }
 
@@ -184,7 +185,7 @@ struct ShowSessionTests {
         var session = session()
         session.advance()
         #expect(session.screen == .grid, "nothing to do on the grid")
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.advance()
         #expect(session.currentTile?.state == .revealed)
         session.advance()
@@ -196,7 +197,7 @@ struct ShowSessionTests {
     @Test func enteringAPredictionSaysWhoItMatched() {
         var session = session()
         do { let result = session.enterPrediction(voterID: "bob", text: "alice"); #expect(result == nil, "votes aren't open yet") }
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         do { let result = session.enterPrediction(voterID: "bob", text: "alice"); #expect(result == "Alice") }
         do { let result = session.enterPrediction(voterID: "carl", text: "<@dana>"); #expect(result == "Dana") }
         do { let result = session.enterPrediction(voterID: "dana", text: "who knows"); #expect(result == nil) }
@@ -205,7 +206,7 @@ struct ShowSessionTests {
 
     @Test func aLaterPredictionReplacesTheEarlierOne() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.enterPrediction(voterID: "bob", text: "carl")
         #expect(session.show.votes == ["bob": "carl"])
@@ -271,7 +272,7 @@ struct ShowSessionTests {
 
     @Test func votesOnAnAwardThatWasNeverRevealedDontMakeAScoreboard() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.backToGrid()
         #expect(!session.hasScoreboard)
@@ -279,7 +280,7 @@ struct ShowSessionTests {
 
     @Test func withNoVotesAndNoHaikusThereIsNoFinale() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         #expect(!session.hasFinale)
         session.startFinale()
         #expect(session.screen == .grid, "nothing to show, so the stage goes back to the grid")
@@ -301,7 +302,7 @@ struct ShowSessionTests {
         var session = session(haikus: [haiku("1")])
         session.toggleHaiku("1")
         #expect(session.status == "The grid")
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         #expect(session.status == "🗣️ Certified Yapper: taking predictions (0 votes)")
         session.enterPrediction(voterID: "bob", text: "alice")
         #expect(session.status == "🗣️ Certified Yapper: taking predictions (1 vote)")
@@ -376,7 +377,7 @@ struct ShowSessionTests {
 
     @Test func selectingAServerMostsTileGoesStraightToItsReveal() {
         var session = mostsSession()
-        do { let result = session.select("mosts-busiestDay"); #expect(result) }
+        do { let result = session.selectAndOpenVoting("mosts-busiestDay"); #expect(result) }
         #expect(session.screen == .award("mosts-busiestDay"))
         #expect(session.currentTile?.state == .revealed)
         #expect(session.show.predicting == nil)
@@ -388,7 +389,7 @@ struct ShowSessionTests {
 
     @Test func serverMostsRevealsAloneDontMakeAScoreboard() {
         var session = mostsSession()
-        session.select("mosts-busiestDay")
+        session.selectAndOpenVoting("mosts-busiestDay")
         session.backToGrid()
         #expect(!session.hasScoreboard)
         #expect(!session.hasFinale)
@@ -396,7 +397,7 @@ struct ShowSessionTests {
 
     @Test func runningAServerMostsTileAgainOnItsScreenShowsItAgain() {
         var session = mostsSession()
-        session.select("mosts-topWords")
+        session.selectAndOpenVoting("mosts-topWords")
         session.runAgain("mosts-topWords")
         #expect(session.currentTile?.state == .revealed)
         #expect(session.show.predicting == nil)
@@ -404,14 +405,14 @@ struct ShowSessionTests {
 
     @Test func leavingServerMostsOutTakesTheStageBackToTheGrid() {
         var session = mostsSession()
-        session.select("mosts-topWords")
+        session.selectAndOpenVoting("mosts-topWords")
         session.setIncludesServerMosts(false)
         #expect(session.screen == .grid)
         #expect(session.show.tile("mosts-topWords") == nil)
         session.setIncludesServerMosts(true)
         #expect(session.show.tile("mosts-topWords")?.state == .revealed, "turning it back on keeps what was shown")
         // An ordinary award on screen stays put.
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.setIncludesServerMosts(false)
         #expect(session.screen == .award("yapper"))
         #expect(session.show.predicting == "yapper")

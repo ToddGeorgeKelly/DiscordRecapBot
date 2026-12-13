@@ -53,24 +53,25 @@ struct SlidePostingTests {
 
     @Test func openingAnAwardPostsItsAnnouncementAndRevealingPostsTheWinner() {
         var session = session()
-        #expect(slides(&session) { $0.select("yapper") } == [.awardOpened("yapper")])
+        #expect(slides(&session) { $0.selectAndOpenVoting("yapper") } == [.awardOpened("yapper")])
         #expect(slides(&session) { _ = $0.enterPrediction(voterID: "bob", text: "alice") } == [])
         #expect(slides(&session) { $0.reveal() } == [.awardRevealed("yapper")])
         #expect(slides(&session) { $0.backToGrid() } == [])
         // Zooming back into a revealed award isn't a new slide.
-        #expect(slides(&session) { $0.select("yapper") } == [])
+        #expect(slides(&session) { $0.selectAndOpenVoting("yapper") } == [])
     }
 
-    @Test func runningAnAwardAgainOnItsScreenAnnouncesItAgain() {
+    @Test func runningAnAwardAgainOnItsScreenAnnouncesItAgainWhenVotingOpens() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.reveal()
-        #expect(slides(&session) { $0.runAgain("yapper") } == [.awardOpened("yapper")])
+        #expect(slides(&session) { $0.runAgain("yapper") } == [], "votes are closed until Open Voting")
+        #expect(slides(&session) { $0.openVoting() } == [.awardOpened("yapper")])
     }
 
     @Test func finalePostsEachHaikuThenTheScoreboard() {
         var session = session(haikus: [haiku("h1"), haiku("h2")])
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.reveal()
         session.backToGrid()
@@ -84,7 +85,7 @@ struct SlidePostingTests {
 
     @Test func aFinaleWithNoHaikusGoesStraightToTheScoreboardSlide() {
         var session = session()
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         session.enterPrediction(voterID: "bob", text: "alice")
         session.reveal()
         #expect(slides(&session) { $0.startFinale() } == [.scoreboard])
@@ -102,7 +103,7 @@ struct SlidePostingTests {
 
     @Test func postsDescribeTheirSlide() {
         var session = session(haikus: [haiku("h1", by: "Dana")])
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         let opened = SlidePost(id: 0, slide: .awardOpened("yapper"), session: session, channelID: "c1", channelName: "general")
         #expect(opened.title == "the “Certified Yapper” announcement slide")
         #expect(opened.prompt == "Post the “Certified Yapper” announcement slide to #general?")
@@ -219,6 +220,27 @@ struct SlidePostingTests {
         #expect(queue.prompt?.slide == .awardRevealed("yapper"))
     }
 
+    @Test func aRunAgainRevealedWithoutOpeningVotingIsOfferedAgain() {
+        var queue = SlideQueue()
+        add(.awardRevealed("yapper"), to: &queue)
+        queue.decide(.skip)
+        // Run again, then revealed straight away: no announcement in between, but it's a new reveal.
+        add(.awardRevealed("yapper"), to: &queue)
+        #expect(queue.prompt?.slide == .awardRevealed("yapper"))
+    }
+
+    @Test func aNumberRoundsPostsAskForTheNumberAndShowTheScores() {
+        var session = session()
+        session.selectAndOpenVoting("yapper", mode: .number)
+        let opened = SlidePost(id: 0, slide: .awardOpened("yapper"), session: session, channelID: "c1", channelName: "general")
+        #expect(opened.content == "🗣️ **Certified Yapper** — Most messages sent. Number round: How many messages did the winner send? "
+            + "Post your guess — closest three score 3, 2, and 1!")
+        session.enterPrediction(voterID: "bob", text: "45")
+        session.reveal()
+        let winner = SlidePost(id: 1, slide: .awardRevealed("yapper"), session: session, channelID: "c1", channelName: "general")
+        #expect(winner.content == "🗣️ **Certified Yapper** goes to **Alice**!\nThe number: **50**\n🎯 Bob 3")
+    }
+
     @Test func theScoreboardIsOfferedAgainAfterMoreAwardsAreRevealed() {
         var queue = SlideQueue()
         add(.scoreboard, to: &queue)
@@ -305,18 +327,18 @@ struct SlidePostingTests {
 
     @Test func openingAServerMostsTilePostsOnlyItsReveal() {
         var session = mostsSession()
-        #expect(slides(&session) { $0.select("mosts-busiestDay") } == [.awardRevealed("mosts-busiestDay")])
+        #expect(slides(&session) { $0.selectAndOpenVoting("mosts-busiestDay") } == [.awardRevealed("mosts-busiestDay")])
         #expect(slides(&session) { $0.backToGrid() } == [])
-        #expect(slides(&session) { $0.select("mosts-busiestDay") } == [], "zooming back in isn't a new slide")
+        #expect(slides(&session) { $0.selectAndOpenVoting("mosts-busiestDay") } == [], "zooming back in isn't a new slide")
         #expect(slides(&session) { $0.runAgain("mosts-busiestDay") } == [], "it's still up on stage")
         session.backToGrid()
         session.runAgain("mosts-busiestDay")
-        #expect(slides(&session) { $0.select("mosts-busiestDay") } == [.awardRevealed("mosts-busiestDay")])
+        #expect(slides(&session) { $0.selectAndOpenVoting("mosts-busiestDay") } == [.awardRevealed("mosts-busiestDay")])
     }
 
     @Test func aServerMostsPostDescribesItsSlide() {
         var session = mostsSession()
-        session.select("mosts-busiestDay")
+        session.selectAndOpenVoting("mosts-busiestDay")
         let post = SlidePost(id: 0, slide: .awardRevealed("mosts-busiestDay"), session: session, channelID: "c1", channelName: "general")
         #expect(post.title == "the “Busiest day” slide")
         #expect(post.prompt == "Post the “Busiest day” slide to #general?")

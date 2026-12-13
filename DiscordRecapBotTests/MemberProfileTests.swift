@@ -89,7 +89,7 @@ struct MemberProfileTests {
         #expect(alice?.names == ["Al", "ally_cat", "Alice"])
         #expect(show.voters.first { $0.id == "2" }?.names == ["Bob"])
 
-        show.open("yapper")
+        show.openWithVoting("yapper")
         for (voter, typed) in [("2", "ALLY_CAT"), ("3", "@alice"), ("4", "al")] {
             let counted = show.receive(authorID: voter, content: typed, at: start)
             #expect(counted, "\(typed) should count")

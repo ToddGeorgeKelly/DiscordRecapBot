@@ -37,7 +37,7 @@ struct ShowHostTests {
             stats.message("3", by: "bob", "hey"),
         ])
         var show = ServerResults(archive: server, omitted: [], nsfwOverride: nil).makeShow(hostID: "carl")
-        show.open("yapper")
+        show.openWithVoting("yapper")
 
         let hostCounted = show.receive(authorID: "carl", content: "alice", at: .now)
         let guestCounted = show.receive(authorID: "bob", content: "alice", at: .now)

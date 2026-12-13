@@ -178,7 +178,7 @@ struct ScoringShowTests {
     @Test func theStageCalledItLineSaysWhoEachCallerPickedOnlyWithTwoWinners() throws {
         func line(_ show: AwardShow, votes: [(String, String)]) throws -> String {
             var show = show
-            show.open("night_owl")
+            show.openWithVoting("night_owl")
             for (voter, pick) in votes { show.receive(authorID: voter, content: pick, at: .now) }
             show.reveal()
             return try #require(show.tile("night_owl")).stageGuessersLine
@@ -227,7 +227,7 @@ struct ScoringShowTests {
 
     @Test func inBothAGuessForEitherWinnerScores() throws {
         var show = show(.both)
-        show.open("night_owl")
+        show.openWithVoting("night_owl")
         show.receive(authorID: "dana", content: "alice", at: .now)
         show.receive(authorID: "eve", content: "bob", at: .now)
         show.receive(authorID: "fred", content: "carl", at: .now)
@@ -243,7 +243,7 @@ struct ScoringShowTests {
 
     @Test func inPerMessageOnlyTheRateWinnerScores() throws {
         var show = show(.perMessage)
-        show.open("night_owl")
+        show.openWithVoting("night_owl")
         show.receive(authorID: "dana", content: "alice", at: .now)
         show.receive(authorID: "eve", content: "bob", at: .now)
         show.reveal()
@@ -364,7 +364,7 @@ struct ScoringShowTests {
 
     func revealedPost(_ show: AwardShow, _ awardID: String, votes: [(String, String)] = []) -> SlidePost {
         var session = ShowSession(show: show, haikus: [])
-        session.select(awardID)
+        session.selectAndOpenVoting(awardID)
         for (voter, pick) in votes { session.enterPrediction(voterID: voter, text: pick) }
         session.reveal()
         return SlidePost(id: 0, slide: .awardRevealed(awardID), session: session, channelID: "c1", channelName: "general")

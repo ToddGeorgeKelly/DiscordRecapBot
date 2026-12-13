@@ -30,7 +30,7 @@ nonisolated enum Slide: Hashable, Sendable {
         if let awardID = before.show.predicting, after.show.tile(awardID)?.state == .revealed {
             slides.append(.awardRevealed(awardID))
         }
-        if let awardID = after.show.predicting, before.show.predicting != awardID {
+        if let awardID = after.show.votingAward, before.show.votingAward != awardID {
             slides.append(.awardOpened(awardID))
         }
         // A Server Mosts tile is never predicting: it's revealed the moment it's opened.
@@ -110,7 +110,11 @@ nonisolated struct SlidePost: Identifiable, Sendable {
         switch slide {
         case .awardOpened:
             guard let tile else { return "" }
-            return "\(tile.award.emoji) **\(tile.award.name)** — \(tile.award.goesTo). Who's taking it home? Post your prediction!"
+            let intro = "\(tile.award.emoji) **\(tile.award.name)** — \(tile.award.goesTo)."
+            if tile.guessMode == .number, let answer = tile.numberAnswer {
+                return intro + " Number round: \(answer.question) Post your guess — closest three score 3, 2, and 1!"
+            }
+            return intro + " Who's taking it home? Post your prediction!"
         case .awardRevealed:
             guard let tile else { return "" }
             let show = session.show
@@ -125,8 +129,9 @@ nonisolated struct SlidePost: Identifiable, Sendable {
                 return ([headline] + Self.gifLines(links.compactMap { prefix, link in link.map { (prefix, $0) } }))
                     .joined(separator: "\n")
             }
-            let guessers = AwardShow.guessersLine(tile.isSplit ? tile.callLabels : tile.correctGuessers.map(\.name))
-            let headline = "\(tile.award.emoji) **\(tile.award.name)**\(Self.winnersText(tile))!\n\(guessers)"
+            var headline = "\(tile.award.emoji) **\(tile.award.name)**\(Self.winnersText(tile))!\n"
+            if tile.guessMode == .number, let answer = tile.numberAnswer { headline += "The number: **\(answer.text)**\n" }
+            headline += tile.stageGuessersLine
             let links = tile.everyWinner.map { ("\($0.label)’s go-to GIF: ", show.gif(for: $0, on: tile)?.link) }
                 + (show.runnersUp(for: tile.id) + show.rateRunnersUp(for: tile.id).map(\.entry))
                     .map { ("\($0.label): ", show.gif(for: $0, on: tile)?.link) }
@@ -206,6 +211,8 @@ nonisolated struct SlideQueue: Sendable {
             // revealed afresh, so each one is new. No votes, so the scoreboard hasn't changed.
             offered.remove(slide)
         case .awardRevealed(let id):
+            // A reveal only comes up once a round, so a repeat is a run again revealed without opening voting: new.
+            offered.remove(slide)
             // An announcement nobody answered, or one held by a pause, is pointless now, and the scoreboard has changed.
             waiting.removeAll { $0.slide == .awardOpened(id) }
             if isPaused { ready.removeAll { $0.slide == .awardOpened(id) } }

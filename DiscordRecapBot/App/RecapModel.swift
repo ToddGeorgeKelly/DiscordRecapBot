@@ -645,7 +645,7 @@ final class RecapModel {
     /// so votes from the final seconds count. That read is capped at a second; usually it's a fraction of one.
     func updateShow(guildID: String, _ change: (inout ShowSession) -> Void) {
         guard var session = shows[guildID] else { return }
-        if let poller = votePollers[guildID], poller.awardID == session.show.predicting, poller.state != .stopped,
+        if let poller = votePollers[guildID], poller.awardID == session.show.votingAward, poller.state != .stopped,
            session.reveals(change) {
             guard poller.state == .listening else { return } // Already revealing.
             Task {
@@ -947,7 +947,7 @@ final class RecapModel {
 
     /// Reads chat while an award takes predictions in a picked channel, and stops otherwise.
     private func syncVotePoller(guildID: String) {
-        let awardID = shows[guildID]?.show.predicting
+        let awardID = shows[guildID]?.show.votingAward
         let channelID = voteChannelID(guildID: guildID)
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if let poller = votePollers[guildID], poller.state != .stopped, poller.awardID == awardID, poller.channelID == channelID { return }

@@ -92,7 +92,7 @@ struct AwardShowTests {
         // Two tiles left in Volume & Timing, so it folds into Other with Few Words Needed.
         #expect(game.tiles.map(\.column) == [.other])
         #expect(game.tiles[0].tiles.map(\.id) == ["novelist", "weekend", "few_words"])
-        do { let counted = game.open("yapper"); #expect(counted == false) }
+        do { let counted = game.openWithVoting("yapper"); #expect(counted == false) }
     }
 
     @Test func awardsWithTooFewPeopleAreLeftOffUnlessForcedOn() {
@@ -158,7 +158,7 @@ struct AwardShowTests {
     @Test func foldedTilesStillPlay() {
         var game = show()
         #expect(game.tile("duo")?.winners.map(\.label) == ["Alice & Bob"])
-        do { let result = game.open("duo"); #expect(result) }
+        do { let result = game.openWithVoting("duo"); #expect(result) }
         game.reveal()
         #expect(game.tile("duo")?.state == .revealed)
         #expect(game.progress == "1 of 5 awards revealed")
@@ -188,7 +188,7 @@ struct AwardShowTests {
 
     @Test func openingAServerMostsTileRevealsItWithNoVotes() {
         var game = show(mosts: twoMosts)
-        do { let result = game.open("mosts-busiestDay"); #expect(result) }
+        do { let result = game.openWithVoting("mosts-busiestDay"); #expect(result) }
         #expect(game.predicting == nil)
         #expect(game.tile("mosts-busiestDay")?.state == .revealed)
         do { let result = game.receive(authorID: "bob", content: "alice", at: at(1)); #expect(!result) }
@@ -196,31 +196,31 @@ struct AwardShowTests {
         #expect(game.votesIn.isEmpty)
         #expect(game.progress == "1 of 7 awards revealed")
         // Another tile can open right after.
-        do { let result = game.open("yapper"); #expect(result) }
+        do { let result = game.openWithVoting("yapper"); #expect(result) }
     }
 
     @Test func aServerMostsTileWaitsWhileAnotherTakesPredictions() {
         var game = show(mosts: twoMosts)
-        game.open("yapper")
-        do { let result = game.open("mosts-busiestDay"); #expect(!result) }
+        game.openWithVoting("yapper")
+        do { let result = game.openWithVoting("mosts-busiestDay"); #expect(!result) }
         #expect(game.tile("mosts-busiestDay")?.state == .notRun)
         #expect(game.predicting == "yapper")
     }
 
     @Test func serverMostsTilesCanRunAgain() {
         var game = show(mosts: twoMosts)
-        game.open("mosts-topWords")
+        game.openWithVoting("mosts-topWords")
         game.runAgain("mosts-topWords")
         #expect(game.tile("mosts-topWords")?.state == .notRun)
-        do { let result = game.open("mosts-topWords"); #expect(result) }
+        do { let result = game.openWithVoting("mosts-topWords"); #expect(result) }
         #expect(game.tile("mosts-topWords")?.state == .revealed)
     }
 
     @Test func theScoreboardIgnoresServerMostsTiles() {
         var game = show(mosts: twoMosts)
-        game.open("mosts-busiestDay")
+        game.openWithVoting("mosts-busiestDay")
         #expect(game.scoreboard.isEmpty)
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "bob", content: "alice", at: at(1))
         game.reveal()
         #expect(game.scoreboard.map(\.id) == ["bob"])
@@ -232,7 +232,7 @@ struct AwardShowTests {
         #expect(game.includesServerMosts)
         game.includesServerMosts = false
         #expect(game.tiles.map(\.column) == [.award(.volumeAndTiming), .other])
-        do { let result = game.open("mosts-busiestDay"); #expect(!result) }
+        do { let result = game.openWithVoting("mosts-busiestDay"); #expect(!result) }
         #expect(game.progress == "5 awards tonight")
     }
 
@@ -255,22 +255,22 @@ struct AwardShowTests {
 
     @Test func onlyOneTileCanBePredictingAtATime() {
         var game = show()
-        do { let counted = game.open("yapper"); #expect(counted) }
+        do { let counted = game.openWithVoting("yapper"); #expect(counted) }
         #expect(game.predicting == "yapper")
         #expect(tile("yapper", in: game)?.state == .predicting)
-        do { let counted = game.open("weekend"); #expect(counted == false) }
-        do { let counted = game.open("nope"); #expect(counted == false) }
+        do { let counted = game.openWithVoting("weekend"); #expect(counted == false) }
+        do { let counted = game.openWithVoting("nope"); #expect(counted == false) }
         game.reveal()
         #expect(game.predicting == nil)
         #expect(tile("yapper", in: game)?.state == .revealed)
-        do { let counted = game.open("yapper"); #expect(counted == false, "a revealed tile has to be run again first") }
-        do { let counted = game.open("weekend"); #expect(counted) }
+        do { let counted = game.openWithVoting("yapper"); #expect(counted == false, "a revealed tile has to be run again first") }
+        do { let counted = game.openWithVoting("weekend"); #expect(counted) }
     }
 
     @Test func votesOnlyCountWhileATileIsPredicting() {
         var game = show()
         do { let counted = game.receive(authorID: "bob", content: "alice", at: at(0)); #expect(counted == false) }
-        game.open("yapper")
+        game.openWithVoting("yapper")
         do { let counted = game.receive(authorID: "bob", content: "alice", at: at(1)); #expect(counted) }
         game.reveal()
         do { let counted = game.receive(authorID: "carl", content: "alice", at: at(2)); #expect(counted == false) }
@@ -281,7 +281,7 @@ struct AwardShowTests {
 
     @Test func mentionsAreVotes() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         do { let counted = game.receive(authorID: "bob", content: "def <@alice> lol", at: at(0)); #expect(counted) }
         do { let counted = game.receive(authorID: "carl", content: "<@!alice>", at: at(1)); #expect(counted) }
         #expect(game.votes == ["bob": "alice", "carl": "alice"])
@@ -289,7 +289,7 @@ struct AwardShowTests {
 
     @Test func typedNamesMatchLoosely() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         do { let counted = game.receive(authorID: "bob", content: "  ALICE ", at: at(0)); #expect(counted) }
         do { let counted = game.receive(authorID: "carl", content: "@alice", at: at(1)); #expect(counted) }
         do { let counted = game.receive(authorID: "dana", content: "@ Alice!", at: at(2)); #expect(counted) }
@@ -307,7 +307,7 @@ struct AwardShowTests {
 
     @Test func theLastVoteCounts() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "bob", content: "carl", at: at(5))
         game.receive(authorID: "bob", content: "alice", at: at(9))
         // Arrives late but was sent earlier: doesn't replace the newer vote.
@@ -317,7 +317,7 @@ struct AwardShowTests {
 
     @Test func botsAndTheHostCannotVote() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         do { let counted = game.receive(authorID: "robo", content: "alice", at: at(0)); #expect(counted == false) }
         do { let counted = game.receive(authorID: "host", content: "alice", at: at(1)); #expect(counted == false) }
         #expect(game.votes.isEmpty)
@@ -325,7 +325,7 @@ struct AwardShowTests {
 
     @Test func votesForBotsAndHiddenPeopleAreIgnored() {
         var game = show(hidden: ["dana"])
-        game.open("yapper")
+        game.openWithVoting("yapper")
         do { let counted = game.receive(authorID: "bob", content: "robo", at: at(0)); #expect(counted == false) }
         do { let counted = game.receive(authorID: "bob", content: "<@dana>", at: at(1)); #expect(counted == false) }
         do { let counted = game.receive(authorID: "bob", content: "dana", at: at(2)); #expect(counted == false) }
@@ -334,7 +334,7 @@ struct AwardShowTests {
 
     @Test func hiddenPeopleCannotVote() {
         var game = show(hidden: ["dana"])
-        game.open("yapper")
+        game.openWithVoting("yapper")
         let counted = game.receive(authorID: "dana", content: "alice", at: at(0))
         #expect(counted == false)
         #expect(game.votes.isEmpty)
@@ -342,7 +342,7 @@ struct AwardShowTests {
 
     @Test func votersNotInTheArchiveUseTheNameTheyCameWith() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "newbie", authorName: "Newbie", content: "alice", at: at(0))
         game.reveal()
         #expect(game.scoreboard.map(\.name) == ["Newbie"])
@@ -351,7 +351,7 @@ struct AwardShowTests {
     @Test func votesInListsEveryoneWhoseVoteLandedNewestLast() {
         var game = show()
         #expect(game.votesIn.isEmpty)
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "bob", content: "alice", at: at(3))
         game.receive(authorID: "dana", content: "bob", at: at(2))
         game.receive(authorID: "carl", content: "alice", at: at(1))
@@ -381,7 +381,7 @@ struct AwardShowTests {
     @Test func tallyShowsTheMostPredictedPicksWithTiesShared() {
         var game = show()
         #expect(game.tally == nil)
-        game.open("yapper")
+        game.openWithVoting("yapper")
         #expect(game.tally == nil)
         game.receive(authorID: "bob", content: "alice", at: at(0))
         game.receive(authorID: "carl", content: "dana", at: at(1))
@@ -393,7 +393,7 @@ struct AwardShowTests {
 
     @Test func aVoteForAnyTiedWinnerIsCorrect() {
         var game = show()
-        game.open("weekend")
+        game.openWithVoting("weekend")
         game.receive(authorID: "alice", content: "bob", at: at(0))
         game.receive(authorID: "dana", content: "carl", at: at(1))
         game.receive(authorID: "eve", content: "alice", at: at(2))
@@ -403,7 +403,7 @@ struct AwardShowTests {
 
     @Test func aVoteForEitherHalfOfTheWinningPairIsCorrect() {
         var game = show()
-        game.open("duo")
+        game.openWithVoting("duo")
         game.receive(authorID: "carl", content: "alice", at: at(0))
         game.receive(authorID: "dana", content: "<@bob>", at: at(1))
         game.receive(authorID: "eve", content: "carl", at: at(2))
@@ -423,7 +423,7 @@ struct AwardShowTests {
 
     @Test func revealedTileHasItsGuessersLine() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "bob", content: "carl", at: at(0))
         game.reveal()
         #expect(tile("yapper", in: game)?.guessersLine == "Nobody saw it coming")
@@ -433,7 +433,7 @@ struct AwardShowTests {
 
     @Test func runAgainResetsTheTileAndTakesBackItsPoints() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "bob", content: "alice", at: at(0))
         game.reveal()
         #expect(game.scoreboard.map(\.points) == [1])
@@ -441,13 +441,13 @@ struct AwardShowTests {
         #expect(tile("yapper", in: game)?.state == .notRun)
         #expect(tile("yapper", in: game)?.correctGuessers.isEmpty == true)
         #expect(game.scoreboard.isEmpty)
-        do { let counted = game.open("yapper"); #expect(counted) }
+        do { let counted = game.openWithVoting("yapper"); #expect(counted) }
         #expect(game.votes.isEmpty, "old votes don't carry over")
     }
 
     @Test func runAgainOnAPredictingTileCancelsIt() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "bob", content: "alice", at: at(0))
         game.runAgain("yapper")
         #expect(game.predicting == nil)
@@ -459,13 +459,13 @@ struct AwardShowTests {
 
     @Test func scoreboardRanksPredictorsWithTiesSharingARank() {
         var game = show()
-        game.open("yapper")
+        game.openWithVoting("yapper")
         game.receive(authorID: "bob", content: "alice", at: at(0))
         game.receive(authorID: "carl", content: "alice", at: at(1))
         game.receive(authorID: "dana", content: "alice", at: at(2))
         game.receive(authorID: "eve", content: "bob", at: at(3))
         game.reveal()
-        game.open("weekend")
+        game.openWithVoting("weekend")
         game.receive(authorID: "carl", content: "bob", at: at(4))
         game.receive(authorID: "bob", content: "carl", at: at(5))
         game.receive(authorID: "dana", content: "alice", at: at(6))

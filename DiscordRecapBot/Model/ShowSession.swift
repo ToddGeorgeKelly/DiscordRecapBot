@@ -35,8 +35,8 @@ nonisolated struct ShowSession: Sendable {
         return show.tile(id)
     }
 
-    /// Zooms into a tile. An unrun tile opens votes first, which fails while another tile is still predicting.
-    /// Revealed and predicting tiles just zoom in.
+    /// Zooms into a tile. An unrun tile goes into play first with votes closed, which fails while another tile is
+    /// still in play. Revealed and in-play tiles just zoom in.
     @discardableResult
     mutating func select(_ awardID: String) -> Bool {
         guard let tile = show.tile(awardID) else { return false }
@@ -45,7 +45,15 @@ nonisolated struct ShowSession: Sendable {
         return true
     }
 
-    /// Reveals the winner of the award on screen, if its votes are open.
+    /// Picks Winner or Number for the award in play, before its voting opens.
+    @discardableResult
+    mutating func setGuessMode(_ mode: AwardShow.GuessMode) -> Bool { show.setGuessMode(mode) }
+
+    /// Starts taking guesses on the award in play; the announcement slide goes up now.
+    @discardableResult
+    mutating func openVoting() -> Bool { show.openVoting() }
+
+    /// Reveals the winner of the award on screen, if it's in play. Voting closes, open or not.
     mutating func reveal() {
         guard currentTile?.state == .predicting else { return }
         show.reveal()
@@ -102,18 +110,19 @@ nonisolated struct ShowSession: Sendable {
     // MARK: Predictions
 
     /// A prediction the host typed in for someone, read the same way as a chat message.
-    /// Returns the name of who it now counts for, or nil when it didn't count.
+    /// Returns who it now counts for (a winner round) or the number read (a number round), or nil when it didn't count.
     @discardableResult
     mutating func enterPrediction(voterID: String, text: String, at date: Date = .now) -> String? {
-        guard show.receive(authorID: voterID, content: text, at: date), let pick = show.votes[voterID] else { return nil }
-        return show.name(of: pick)
+        guard show.receive(authorID: voterID, content: text, at: date) else { return nil }
+        if let pick = show.votes[voterID] { return show.name(of: pick) }
+        return show.numberGuesses[voterID].map(AwardShow.format)
     }
 
     /// Chat messages read from the vote channel for `awardID`, oldest first. Ignored unless that award is still taking
     /// predictions. Returns how many counted.
     @discardableResult
     mutating func receive(_ messages: [ChatMessage], for awardID: String) -> Int {
-        guard show.predicting == awardID else { return 0 }
+        guard show.votingAward == awardID else { return 0 }
         return messages.count { show.receive(authorID: $0.authorID, authorName: $0.authorName, content: $0.content, at: $0.date) }
     }
 
@@ -183,6 +192,11 @@ nonisolated struct ShowSession: Sendable {
             guard let tile = currentTile else { return "The grid" }
             let title = "\(tile.award.emoji) \(tile.award.name)"
             switch tile.state {
+            case .predicting where !show.isVotingOpen:
+                return "\(title): voting not open yet"
+            case .predicting where show.guessMode == .number:
+                let guesses = show.numberGuesses.count
+                return "\(title): taking number guesses (\(guesses) \(guesses == 1 ? "guess" : "guesses"))"
             case .predicting:
                 let votes = show.votes.count
                 return "\(title): taking predictions (\(votes) \(votes == 1 ? "vote" : "votes"))"

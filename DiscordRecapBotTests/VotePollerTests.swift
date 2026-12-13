@@ -262,7 +262,7 @@ struct ShowChatTests {
 
     @Test func chatVotesCountOnlyForTheAwardTheyWereReadFor() {
         var session = ShowSession(show: game.show(), haikus: [])
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
 
         let counted = session.receive([chat("bob", "alice", at: 0), chat("carl", "<@!bob>", at: 1), chat("eve", "lol", at: 2)],
                                       for: "yapper")
@@ -276,7 +276,7 @@ struct ShowChatTests {
     @Test func knowsWhichChangesRevealTheAwardTakingPredictions() {
         var session = ShowSession(show: game.show(), haikus: [])
         #expect(session.reveals { $0.advance() } == false)
-        session.select("yapper")
+        session.selectAndOpenVoting("yapper")
         #expect(session.reveals { $0.advance() })
         #expect(session.reveals { $0.reveal() })
         #expect(session.reveals { $0.backToGrid() } == false)

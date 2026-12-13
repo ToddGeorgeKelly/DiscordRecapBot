@@ -39,7 +39,7 @@ struct WinnerRolesTests {
 
     func revealing(_ awardID: String, in session: ShowSession) -> ShowSession {
         var after = session
-        after.select(awardID)
+        after.selectAndOpenVoting(awardID)
         after.reveal()
         return after
     }
@@ -192,7 +192,7 @@ struct WinnerRolesTests {
     @Test func openingAnAwardOrRevealingItAgainOnScreenGivesNothingNew() {
         let before = session()
         var opened = before
-        opened.select("yapper")
+        opened.selectAndOpenVoting("yapper")
         #expect(WinnerRoles.reveals(from: before, to: opened, settings: on).isEmpty)
         let revealed = revealing("yapper", in: before)
         var backToGrid = revealed

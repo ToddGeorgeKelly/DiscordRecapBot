@@ -102,9 +102,16 @@ nonisolated struct AwardShow: Sendable {
         var correctCalls: [Call] = []
         /// The spotlight threshold handed this Both award's big spot to the per-message winner (see `Spotlight`).
         var perMessageLeads = false
+        /// What chat guesses on this round: who wins, or the main winner's number.
+        var guessMode = GuessMode.winner
+        /// A number round's points, best first then by name. Empty until revealed, and in a winner round.
+        var numberScores: [NumberScore] = []
         var id: String { award.id }
         var isMosts: Bool { mosts != nil }
-        var guessersLine: String { AwardShow.guessersLine(correctGuessers.map(\.name)) }
+        /// "✅ Sam, Jo, +4 more", or in a number round "🎯 Sam 3 · Jo 2 · Al 1".
+        var guessersLine: String {
+            guessMode == .number ? AwardShow.numberScoresLine(numberScores) : AwardShow.guessersLine(correctGuessers.map(\.name))
+        }
 
         /// Different people won most overall and per message, so the tile has two winners to show.
         var isSplit: Bool { !winners.isEmpty && !rateWinners.isEmpty && !isSweep }
@@ -164,7 +171,7 @@ nonisolated struct AwardShow: Sendable {
 
         /// The stage's "Called it" line: who each caller picked when there are two winners, names only otherwise.
         var stageGuessersLine: String {
-            isSplit ? AwardShow.guessersLine(callLabels) : guessersLine
+            isSplit && guessMode == .winner ? AwardShow.guessersLine(callLabels) : guessersLine
         }
 
         /// How the stage lays out the reveal.
@@ -184,6 +191,25 @@ nonisolated struct AwardShow: Sendable {
             if isSplit { return .split }
             return winners.isEmpty && !rateWinners.isEmpty ? .rates : .counts
         }
+    }
+
+    /// What chat guesses in a round: who wins (+1 for a right pick), or the main winner's number (3/2/1 for the closest).
+    enum GuessMode: String, CaseIterable, Hashable, Sendable {
+        case winner, number
+
+        var title: String {
+            switch self {
+            case .winner: "Winner"
+            case .number: "Number"
+            }
+        }
+    }
+
+    /// One scorer in a number round: their guess and the points it got.
+    struct NumberScore: Hashable, Sendable {
+        var guesser: Person
+        var guess: Double
+        var points: Int
     }
 
     /// A correct guess: who made it and the winner they picked.
@@ -246,9 +272,24 @@ nonisolated struct AwardShow: Sendable {
         var points: Int
     }
 
+    /// A guess: a person in a winner round, a number in a number round.
+    private enum Guess: Hashable, Sendable {
+        case person(String)
+        case number(Double)
+
+        var person: String? { if case .person(let id) = self { id } else { nil } }
+        var number: Double? { if case .number(let value) = self { value } else { nil } }
+    }
+
     private struct Vote: Sendable {
-        var pick: String
+        var guess: Guess
         var at: Date
+    }
+
+    /// A round's guesses and what kind they are: one award's, kept when the host leaves it or once it's revealed.
+    private struct Round: Sendable {
+        var mode = GuessMode.winner
+        var votes: [String: Vote] = [:]
     }
 
     /// Show these columns' After Hours tiles. Off by default.
@@ -262,8 +303,12 @@ nonisolated struct AwardShow: Sendable {
     let scoring: ScoringSettings
     /// Show the Server Mosts column. On by default; the host can leave it out.
     var includesServerMosts = true
-    /// The award whose votes are open, if any.
+    /// The award in play: opened and not yet revealed. Its votes may not be open yet (see `isVotingOpen`).
     private(set) var predicting: String?
+    /// Whether the award in play is taking guesses. Opening a tile leaves this off until the host presses Open Voting.
+    private(set) var isVotingOpen = false
+    /// What the award in play guesses. The host picks it before voting opens.
+    private(set) var guessMode = GuessMode.winner
 
     private let awards: [Award]
     /// Every board, After Hours included, for judging which awards are cut.
@@ -298,11 +343,10 @@ nonisolated struct AwardShow: Sendable {
     private let hidden: Set<String>
     private var names: [String: String]
     private var openVotes: [String: Vote] = [:]
-    /// Guesses for awards the host left before revealing, picked back up when they reopen.
-    private var leftVotes: [String: [String: Vote]] = [:]
-    /// Each revealed award's final votes: voter → pick. A revealed Server Mosts tile has no votes, so it adds
-    /// nobody to the scoreboard.
-    private var revealed: [String: [String: String]] = [:]
+    /// Guesses (and their mode) for awards the host left before revealing, picked back up when they reopen.
+    private var leftVotes: [String: Round] = [:]
+    /// Each revealed award's final guesses. A revealed Server Mosts tile has none, so it adds nobody to the scoreboard.
+    private var revealed: [String: Round] = [:]
 
     /// `hidden` is everyone left out of the results (omitted, and former members if the host hides them); they can't win.
     /// `awards` is the server's full set: built-ins with the host's renames, custom awards, and After Hours.
@@ -360,63 +404,98 @@ nonisolated struct AwardShow: Sendable {
 
     // MARK: Running the show
 
-    /// Opens votes for a tile that's on the grid and not yet run, with any guesses from when it was left.
-    /// A Server Mosts tile has nothing to vote on, so it's revealed straight away.
-    /// Fails while another tile is predicting.
+    /// Puts a tile that's on the grid and not yet run in play, votes closed, with any guesses (and their mode) from
+    /// when it was left. A Server Mosts tile has nothing to vote on, so it's revealed straight away.
+    /// Fails while another tile is in play.
     @discardableResult
     mutating func open(_ awardID: String) -> Bool {
         guard predicting == nil, revealed[awardID] == nil, isOnGrid(awardID) else { return false }
         if Self.isMostsID(awardID) {
-            revealed[awardID] = [:]
+            revealed[awardID] = Round()
             return true
         }
+        let round = leftVotes.removeValue(forKey: awardID) ?? Round()
         predicting = awardID
-        openVotes = leftVotes.removeValue(forKey: awardID) ?? [:]
+        isVotingOpen = false
+        guessMode = round.mode
+        openVotes = round.votes
         return true
     }
 
-    /// Closes votes without revealing; the tile goes back to not-yet-run and keeps its guesses for later.
-    mutating func close() {
-        guard let awardID = predicting else { return }
-        leftVotes[awardID] = openVotes
-        predicting = nil
-        openVotes = [:]
+    /// The award in play is waiting for Open Voting, and no guesses of the other kind are held for it.
+    var canChangeGuessMode: Bool { predicting != nil && !isVotingOpen && openVotes.isEmpty }
+
+    /// Picks what the award in play guesses. Fails once voting is open, or while it holds guesses from earlier.
+    @discardableResult
+    mutating func setGuessMode(_ mode: GuessMode) -> Bool {
+        guard canChangeGuessMode else { return false }
+        guessMode = mode
+        return true
     }
 
-    /// Reads a chat message as a vote. Returns whether it counted. The newest vote per person wins.
+    /// Starts taking guesses on the award in play. Fails when nothing's in play or voting is already open.
+    @discardableResult
+    mutating func openVoting() -> Bool {
+        guard predicting != nil, !isVotingOpen else { return false }
+        isVotingOpen = true
+        return true
+    }
+
+    /// The award taking guesses right now, if any.
+    var votingAward: String? { isVotingOpen ? predicting : nil }
+
+    /// Takes the award out of play without revealing; the tile goes back to not-yet-run and keeps its guesses for later.
+    mutating func close() {
+        guard let awardID = predicting else { return }
+        leftVotes[awardID] = Round(mode: guessMode, votes: openVotes)
+        endRound()
+    }
+
+    /// Reads a chat message as a guess. Returns whether it counted. The newest guess per person wins.
+    /// Only while voting is open. A winner round reads a mention or a name, a number round the first number.
     /// Bots, the host, and hidden people can't vote.
     @discardableResult
     mutating func receive(authorID: String, authorName: String? = nil, content: String, at date: Date) -> Bool {
-        guard predicting != nil, authorID != hostID, !botIDs.contains(authorID), !hidden.contains(authorID),
-              let pick = candidate(in: content) else { return false }
+        guard isVotingOpen, authorID != hostID, !botIDs.contains(authorID), !hidden.contains(authorID) else { return false }
+        let guess: Guess? = switch guessMode {
+        case .winner: candidate(in: content).map(Guess.person)
+        case .number: Self.numberGuess(in: content).map(Guess.number)
+        }
+        guard let guess else { return false }
         if let earlier = openVotes[authorID], earlier.at > date { return false }
-        openVotes[authorID] = Vote(pick: pick, at: date)
+        openVotes[authorID] = Vote(guess: guess, at: date)
         if let authorName, names[authorID] == nil { names[authorID] = authorName }
         return true
     }
 
-    /// Closes votes on the predicting tile and scores it.
+    /// Closes votes on the award in play and scores it.
     mutating func reveal() {
         guard let awardID = predicting else { return }
-        revealed[awardID] = openVotes.mapValues(\.pick)
-        predicting = nil
-        openVotes = [:]
+        revealed[awardID] = Round(mode: guessMode, votes: openVotes)
+        endRound()
     }
 
-    /// Puts a revealed (or predicting) tile back to not-yet-run and takes back its points.
+    /// Puts a revealed (or in-play) tile back to not-yet-run and takes back its points.
     mutating func runAgain(_ awardID: String) {
         revealed[awardID] = nil
         leftVotes[awardID] = nil
-        if predicting == awardID {
-            predicting = nil
-            openVotes = [:]
-        }
+        if predicting == awardID { endRound() }
+    }
+
+    private mutating func endRound() {
+        predicting = nil
+        isVotingOpen = false
+        guessMode = .winner
+        openVotes = [:]
     }
 
     // MARK: Reading the state
 
-    /// Current votes for the predicting tile: voter → pick.
-    var votes: [String: String] { openVotes.mapValues(\.pick) }
+    /// Current winner picks for the award in play: voter → pick. Empty in a number round.
+    var votes: [String: String] { openVotes.compactMapValues(\.guess.person) }
+
+    /// Current number guesses for the award in play: voter → guess. Empty in a winner round.
+    var numberGuesses: [String: Double] { openVotes.compactMapValues(\.guess.number) }
 
     /// Everyone whose vote is in on the predicting tile, in the order their current votes came in (newest last),
     /// so voters can see theirs land. Empty when no tile is predicting.
@@ -432,11 +511,12 @@ nonisolated struct AwardShow: Sendable {
     }
 
     var tally: Tally? {
-        guard predicting != nil, !openVotes.isEmpty else { return nil }
-        let counts = Dictionary(grouping: openVotes.values, by: \.pick).mapValues(\.count)
+        let picks = openVotes.values.compactMap(\.guess.person)
+        guard predicting != nil, !picks.isEmpty else { return nil }
+        let counts = Dictionary(grouping: picks, by: { $0 }).mapValues(\.count)
         let top = counts.values.max() ?? 0
         let leaders = counts.filter { $0.value == top }.keys.map(person).sorted { ($0.name, $0.id) < ($1.name, $1.id) }
-        return Tally(leaders: leaders, votes: top, total: openVotes.count)
+        return Tally(leaders: leaders, votes: top, total: picks.count)
     }
 
     /// The grid: the award columns in show order, then Server Mosts, then Other, then After Hours. Empty columns are
@@ -454,9 +534,15 @@ nonisolated struct AwardShow: Sendable {
                     .sorted { ($0.guesser.name, $0.guesser.id) < ($1.guesser.name, $1.guesser.id) }
                 let rateRows = rateBoards[id]?.rows ?? []
                 let rateWinners = (winners[AwardCap.key(id, .perMessage)] ?? []).compactMap { entry in rateRows.first { $0.id == entry.id } }
-                return Tile(award: award, state: state(of: id), winners: winners[id] ?? [], correctGuessers: calls.map(\.guesser),
-                            scoring: scoring.mode(of: id, rateBoards: rateBoards), rateWinners: rateWinners, correctCalls: calls,
-                            perMessageLeads: spotlit.contains(id))
+                var tile = Tile(award: award, state: state(of: id), winners: winners[id] ?? [], correctGuessers: calls.map(\.guesser),
+                                scoring: scoring.mode(of: id, rateBoards: rateBoards), rateWinners: rateWinners, correctCalls: calls,
+                                perMessageLeads: spotlit.contains(id), guessMode: guessMode(of: id))
+                if tile.guessMode == .number, let round = revealed[id], let answer = tile.numberAnswer {
+                    tile.numberScores = numberScores(round.votes.compactMapValues(\.guess.number), answer: answer.value)
+                    tile.correctGuessers = tile.numberScores.map(\.guesser)
+                    tile.correctCalls = []
+                }
+                return tile
             }
             if tiles.isEmpty { continue }
             if column == .afterHours {
@@ -483,6 +569,19 @@ nonisolated struct AwardShow: Sendable {
             let award = Award(id: id, emoji: card.stat?.emoji ?? "🏆", name: board.title, goesTo: board.blurb, boardID: board.id)
             return Tile(award: award, state: state(of: id), winners: [], correctGuessers: [], mosts: card)
         }
+    }
+
+    /// The mode of the round in play, revealed, or left with guesses; Winner for a fresh tile.
+    private func guessMode(of id: String) -> GuessMode {
+        if predicting == id { return guessMode }
+        return (revealed[id] ?? leftVotes[id])?.mode ?? .winner
+    }
+
+    /// A number round's scorers, best first then by name.
+    private func numberScores(_ guesses: [String: Double], answer: Double) -> [NumberScore] {
+        Self.numberPoints(guesses, target: answer)
+            .map { NumberScore(guesser: person($0.key), guess: guesses[$0.key] ?? 0, points: $0.value) }
+            .sorted { ($1.points, $0.guesser.name, $0.guesser.id) < ($0.points, $1.guesser.name, $1.guesser.id) }
     }
 
     private func state(of id: String) -> TileState {
@@ -652,9 +751,17 @@ nonisolated struct AwardShow: Sendable {
     /// Everyone who voted on a revealed award, ranked by points.
     var scoreboard: [Score] {
         var points: [String: Int] = [:]
-        for (awardID, votes) in revealed {
-            for voter in votes.keys where points[voter] == nil { points[voter] = 0 }
-            for call in correctGuessers(for: awardID) { points[call.guesser, default: 0] += 1 }
+        let revealedTiles = revealed.values.contains { $0.mode == .number } ? tiles.flatMap(\.tiles) : []
+        for (awardID, round) in revealed {
+            for voter in round.votes.keys where points[voter] == nil { points[voter] = 0 }
+            switch round.mode {
+            case .winner:
+                for call in correctGuessers(for: awardID) { points[call.guesser, default: 0] += 1 }
+            case .number:
+                for score in revealedTiles.first(where: { $0.id == awardID })?.numberScores ?? [] {
+                    points[score.guesser.id, default: 0] += score.points
+                }
+            }
         }
         let sorted = points.map { (id: $0.key, name: name(of: $0.key), points: $0.value) }
             .sorted { ($1.points, $0.name, $0.id) < ($0.points, $1.name, $1.id) }
@@ -690,7 +797,8 @@ nonisolated struct AwardShow: Sendable {
 
     /// Each voter who picked a winner on either side, with their pick.
     private func correctGuessers(for awardID: String) -> [(guesser: String, pick: String)] {
-        guard let votes = revealed[awardID] else { return [] }
+        guard let round = revealed[awardID], round.mode == .winner else { return [] }
+        let votes = round.votes.compactMapValues(\.guess.person)
         let winningPeople = Set(((winners[awardID] ?? []) + (winners[AwardCap.key(awardID, .perMessage)] ?? [])).flatMap(\.people))
         return votes.filter { winningPeople.contains($0.value) }.map { ($0.key, $0.value) }
     }

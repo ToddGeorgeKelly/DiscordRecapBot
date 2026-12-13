@@ -13,6 +13,17 @@ struct LeaderboardView: View {
     /// Certified Banger's winning message(s), quoted under the winner, counted by `likeRule`.
     var likedMessages: [LikedMessage] = []
     var likeRule = LikeRule()
+    /// A message award's winner(s) with every one of their matching messages (pangrams, Nice., jinxes…).
+    var matchingMessages: [WinnerMatches] = []
+    /// Channels whose matches get a 🔞 tag; they're never quoted on stage.
+    var nsfwChannels: Set<String> = []
+
+    /// One winner (a person or a jinx pair) and their matches, oldest first.
+    struct WinnerMatches: Identifiable {
+        var winner: Leaderboard.Entry
+        var matches: [AwardExamples.Example]
+        var id: String { winner.id }
+    }
 
     typealias Order = Leaderboard.Order
 
@@ -63,6 +74,9 @@ struct LeaderboardView: View {
                 } else {
                     chart
                     rankedList
+                }
+                ForEach(matchingMessages.filter { !$0.matches.isEmpty }) { group in
+                    matchList(group)
                 }
                 if let singleMessages, !singleMessages.entries.isEmpty {
                     singleMessageList(singleMessages)
@@ -174,6 +188,38 @@ struct LeaderboardView: View {
         }
     }
 
+    /// Every one of a winner's matching messages, with where and when it was sent.
+    private func matchList(_ group: WinnerMatches) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                PersonAvatar(entry: group.winner, size: 24)
+                Text(twemoji: "\(group.winner.label)’s matching messages")
+                Text("\(group.matches.count)").monospacedDigit().foregroundStyle(.secondary)
+            }
+            .font(.headline)
+            .padding(.bottom, 8)
+            ForEach(group.matches) { match in
+                VStack(alignment: .leading, spacing: 3) {
+                    if match.text.isEmpty {
+                        Text("No text (an attachment or sticker)").italic().foregroundStyle(.secondary)
+                    } else {
+                        Text(twemoji: "“\(match.text)”").lineLimit(4).textSelection(.enabled)
+                    }
+                    HStack(spacing: 6) {
+                        if nsfwChannels.contains(match.channelID) {
+                            Text("🔞 not quoted on stage")
+                        }
+                        Text("\(match.channel) · \(match.date.formatted(date: .abbreviated, time: .shortened))")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 7)
+                Divider()
+            }
+        }
+    }
+
     private func row(rank: Int, _ entry: Leaderboard.Entry) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: entry.people.isEmpty ? .firstTextBaseline : .center) {
@@ -266,6 +312,31 @@ struct PersonAvatar: View {
                       detail: "Long post incoming, sorry in advance. Here is everything I learned about sourdough this year, in order"),
                 .init(id: "m3", label: "Alice", value: 996, detail: "Patch notes for the server rules, version 4"),
             ]))
+    .frame(width: 700, height: 900)
+}
+
+#Preview("Message award with matches") {
+    let start = Date(timeIntervalSince1970: 1_772_582_400)
+    func match(_ id: String, _ text: String, _ channel: String, days: Double) -> AwardExamples.Example {
+        AwardExamples.Example(messageID: id, people: ["alice"], text: text, channelID: channel, channel: "#" + channel,
+                              date: start.addingTimeInterval(days * 86400 + 3600 * 15), reactions: 0)
+    }
+    return LeaderboardView(
+        board: Leaderboard(
+            id: "pangrams", title: "Accidental pangrams", blurb: "Messages that use every letter from A to Z.", category: .style,
+            entries: [
+                .init(id: "alice", label: "Alice", value: 4, people: ["alice"]),
+                .init(id: "bob", label: "Bob", value: 1, people: ["bob"]),
+            ]),
+        award: Award.all.first { $0.id == "pangram" },
+        matchingMessages: [.init(winner: .init(id: "alice", label: "Alice", value: 4, people: ["alice"]), matches: [
+            match("1", "the quick brown fox jumps over the lazy dog lol", "general", days: 3),
+            match("2", "ok so jake brought five dozen liquor jugs to game night and nobody questioned it, which honestly says a lot "
+                  + "about this server and also why my wife keeps asking what exactly we do on thursdays", "game-night", days: 40),
+            match("3", "sphinx of black quartz, judge my vow (it's from a font sample, don't @ me)", "nsfw-memes", days: 77),
+            match("4", "pack my box with five dozen liquor jugs. why? no idea", "general", days: 190),
+        ])],
+        nsfwChannels: ["nsfw-memes"])
     .frame(width: 700, height: 900)
 }
 

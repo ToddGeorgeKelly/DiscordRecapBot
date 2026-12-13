@@ -37,6 +37,14 @@ struct ContentView: View {
         return board.entries.prefix { $0.value == best }.compactMap { results.mostLiked.message(id: $0.id) }
     }
 
+    /// A message award's winner(s) and all their matching messages, to list on its page; empty on every other page.
+    private func matchingMessages(on board: Leaderboard) -> [LeaderboardView.WinnerMatches] {
+        guard let results, let award = selectedAward, let best = award.winner(in: [board]) else { return [] }
+        return board.entries.filter { $0.value == best.value }.map { winner in
+            LeaderboardView.WinnerMatches(winner: winner, matches: results.examples.matches(boardID: award.boardID, for: winner))
+        }
+    }
+
     private var avatars: StageAvatars {
         model.avatars(guildID: selection?.guildID ?? "")
     }
@@ -118,7 +126,8 @@ struct ContentView: View {
             LeaderboardView(board: board, award: selectedAward,
                             singleMessages: results?.boards.first { $0.id == selectedAward?.singleMessageBoardID },
                             topMentioners: topMentioners(on: board),
-                            likedMessages: winningMessages(on: board), likeRule: results?.mostLiked.rule ?? LikeRule())
+                            likedMessages: winningMessages(on: board), likeRule: results?.mostLiked.rule ?? LikeRule(),
+                            matchingMessages: matchingMessages(on: board), nsfwChannels: results?.nsfwChannelIDs ?? [])
                 .id(selection)
         } else if model.savedServers.isEmpty {
             SetupGuideView()

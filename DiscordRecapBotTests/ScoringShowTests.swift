@@ -62,4 +62,161 @@ struct ScoringShowTests {
         #expect(outcome.winners(of: "b", .count).map(\.id) == ["bob"])
         #expect(outcome.capped == [AwardCap.Capped(id: "alice", kept: 1, wouldWin: 2)])
     }
+
+    // MARK: Winners in the show
+
+    /// Night owls at 100+ messages: Bob 40%, Alice 20%, Dana 0%; Carl (50 messages) doesn't qualify.
+    /// Most overall: Alice 100, Bob 80, Carl 40.
+    func show(_ mode: ScoringSettings.Mode, minMessages: Int = 100, countsTowardCap: Bool = true, limit: Int? = nil,
+              nightOwl: [(String, Double)] = [("alice", 100), ("bob", 80), ("carl", 40)]) -> AwardShow {
+        let boards = [
+            game.board("messages", [("alice", 500), ("bob", 200), ("dana", 100), ("carl", 50)]),
+            game.board("nightOwl", nightOwl),
+        ]
+        return AwardShow(boards: boards, afterHoursBoards: [], users: game.users, hidden: [], hostID: "host",
+                         maxAwardsPerPerson: limit, shares: ShareOfTotal(boards: boards),
+                         scoring: ScoringSettings(mode: mode, minMessages: minMessages, perMessageWinsCountTowardCap: countsTowardCap))
+    }
+
+    @Test func totalsLeavesEveryAwardAsACount() throws {
+        let tile = try #require(show(.totals).tile("night_owl"))
+        #expect(tile.scoring == .totals)
+        #expect(tile.winners.map(\.id) == ["alice"])
+        #expect(tile.rateWinners.isEmpty)
+        #expect(show(.totals).rateRunnersUp(for: "night_owl").isEmpty)
+    }
+
+    @Test func perMessageGivesRateableAwardsToTheBestRate() throws {
+        let show = show(.perMessage)
+        let tile = try #require(show.tile("night_owl"))
+        #expect(tile.scoring == .perMessage)
+        #expect(tile.winners.isEmpty)
+        #expect(tile.rateWinners.map(\.id) == ["bob"])
+        #expect(tile.rateWinners.first?.valueText == "40%")
+        #expect(tile.rateWinners.first?.captionText == "of their messages")
+        #expect(tile.rateWinners.first?.detailText == "80 of 200")
+        #expect(tile.everyWinner.map(\.id) == ["bob"])
+        #expect(show.rateRunnersUp(for: "night_owl").map(\.id) == ["alice"], "nobody at 0%, nobody under the minimum")
+        #expect(show.runnersUp(for: "night_owl").isEmpty)
+        // Yapper isn't rate-able, so it stays a count.
+        #expect(show.tile("yapper")?.scoring == .totals)
+        #expect(show.tile("yapper")?.winners.map(\.id) == ["alice"])
+    }
+
+    @Test func bothGivesRateableAwardsTwoWinnersWithTheirOwnRunnersUp() throws {
+        let show = show(.both)
+        let tile = try #require(show.tile("night_owl"))
+        #expect(tile.scoring == .both)
+        #expect(tile.winners.map(\.id) == ["alice"])
+        #expect(tile.rateWinners.map(\.id) == ["bob"])
+        #expect(!tile.isSweep)
+        #expect(tile.everyWinner.map(\.id) == ["alice", "bob"])
+        #expect(show.runnersUp(for: "night_owl").map(\.id) == ["bob", "carl"])
+        #expect(show.rateRunnersUp(for: "night_owl").map(\.id) == ["alice"])
+    }
+
+    @Test func theSamePersonCanSweepBoth() throws {
+        let tile = try #require(show(.both, nightOwl: [("alice", 300), ("bob", 80)]).tile("night_owl"))
+        #expect(tile.winners.map(\.id) == ["alice"])
+        #expect(tile.rateWinners.map(\.id) == ["alice"])
+        #expect(tile.isSweep)
+        #expect(tile.everyWinner.map(\.id) == ["alice"])
+    }
+
+    @Test func aTieOnEitherSideSharesThatSide() throws {
+        // Bob and Dana both at 50%.
+        let tile = try #require(show(.both, nightOwl: [("alice", 100), ("bob", 100), ("dana", 50)]).tile("night_owl"))
+        #expect(tile.winners.map(\.id) == ["alice", "bob"])
+        #expect(tile.rateWinners.map(\.id) == ["bob", "dana"])
+        #expect(!tile.isSweep)
+    }
+
+    @Test func inBothASideWithNobodyQualifyingLeavesTheOtherSide() throws {
+        let tile = try #require(show(.both, minMessages: 1000).tile("night_owl"))
+        #expect(tile.winners.map(\.id) == ["alice"])
+        #expect(tile.rateWinners.isEmpty)
+    }
+
+    @Test func inPerMessageAnAwardNobodyQualifiesForIsCut() {
+        #expect(show(.perMessage, minMessages: 1000).tile("night_owl") == nil)
+        #expect(show(.perMessage, minMessages: 1000).tile("yapper") != nil)
+    }
+
+    @Test func onlyCountWinnersHaveAShareOfTheTotal() throws {
+        let both = show(.both)
+        let tile = try #require(both.tile("night_owl"))
+        #expect(both.share(for: tile.winners[0], on: tile)?.percentText == "45% of all late-night messages")
+        let perMessage = show(.perMessage)
+        let rateTile = try #require(perMessage.tile("night_owl"))
+        #expect(perMessage.share(for: rateTile.rateWinners[0].entry, on: rateTile) == nil)
+    }
+
+    // MARK: The cap in the show
+
+    @Test func aSweepIsOneAwardTowardTheShowsCap() {
+        // Alice sweeps Night Owl (73% lead overall) and wins Yapper (60% lead): two awards, so she keeps Night Owl.
+        let show = show(.both, limit: 1, nightOwl: [("alice", 300), ("bob", 80)])
+        #expect(show.cappedPeople == ["Alice: kept 1 of 2"])
+        #expect(show.tile("night_owl")?.winners.map(\.id) == ["alice"])
+        #expect(show.tile("night_owl")?.rateWinners.map(\.id) == ["alice"])
+        #expect(show.tile("yapper")?.winners.map(\.id) == ["bob"])
+    }
+
+    @Test func perMessageWinsCountTowardTheShowsCapUnlessTheHostSaysNot() {
+        // Alice wins Yapper (60% lead) and Night Owl per message (60% vs 40%: 33% lead).
+        let counted = show(.perMessage, limit: 1, nightOwl: [("alice", 300), ("bob", 80)])
+        #expect(counted.cappedPeople == ["Alice: kept 1 of 2"])
+        #expect(counted.tile("night_owl")?.rateWinners.map(\.id) == ["bob"])
+        let uncounted = show(.perMessage, countsTowardCap: false, limit: 1, nightOwl: [("alice", 300), ("bob", 80)])
+        #expect(uncounted.cappedPeople.isEmpty, "Yapper is her only counted win")
+        #expect(uncounted.tile("night_owl")?.rateWinners.map(\.id) == ["alice"])
+    }
+
+    // MARK: The game
+
+    @Test func inBothAGuessForEitherWinnerScores() throws {
+        var show = show(.both)
+        show.open("night_owl")
+        show.receive(authorID: "dana", content: "alice", at: .now)
+        show.receive(authorID: "eve", content: "bob", at: .now)
+        show.receive(authorID: "fred", content: "carl", at: .now)
+        show.reveal()
+        let tile = try #require(show.tile("night_owl"))
+        #expect(tile.correctGuessers.map(\.id) == ["dana", "eve"])
+        #expect(tile.correctCalls.map(\.guesser.id) == ["dana", "eve"])
+        #expect(tile.correctCalls.map(\.pick.id) == ["alice", "bob"])
+        #expect(tile.callLabels == ["Dana (Alice)", "Eve (Bob)"])
+        #expect(show.scoreboard.first { $0.id == "eve" }?.points == 1)
+        #expect(show.scoreboard.first { $0.id == "fred" }?.points == 0)
+    }
+
+    @Test func inPerMessageOnlyTheRateWinnerScores() throws {
+        var show = show(.perMessage)
+        show.open("night_owl")
+        show.receive(authorID: "dana", content: "alice", at: .now)
+        show.receive(authorID: "eve", content: "bob", at: .now)
+        show.reveal()
+        #expect(show.tile("night_owl")?.correctGuessers.map(\.id) == ["eve"])
+    }
+
+    // MARK: Roles
+
+    @Test func bothWinnersGetTheRole() throws {
+        let both = show(.both)
+        let tile = try #require(both.tile("night_owl"))
+        #expect(both.roleWinners(of: tile) == ["alice", "bob"])
+        let perMessage = show(.perMessage)
+        #expect(perMessage.roleWinners(of: try #require(perMessage.tile("night_owl"))) == ["bob"])
+    }
+
+    // MARK: From the server's results
+
+    @Test func aShowFromServerResultsUsesTheScoringMode() throws {
+        let stats = RecapStatsTests()
+        let server = stats.archive([stats.message("1", by: "alice"), stats.message("2", by: "alice"), stats.message("3", by: "bob")])
+        let results = ServerResults(archive: server, omitted: [], nsfwOverride: nil)
+        #expect(results.makeShow(hostID: "").scoring == ScoringSettings())
+        let both = ScoringSettings(mode: .both, minMessages: 1)
+        #expect(results.makeShow(hostID: "", scoring: both).scoring == both)
+    }
 }

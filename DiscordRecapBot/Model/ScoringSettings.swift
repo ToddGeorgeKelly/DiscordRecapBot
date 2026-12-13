@@ -33,6 +33,41 @@ nonisolated struct ScoringSettings: Hashable, Sendable {
     var perMessageWinsCountTowardCap = true
 }
 
+extension ScoringSettings {
+    /// The rate-able awards' per-message boards by award ID, when this mode uses rates. `boards` should have hidden
+    /// people taken out and include Messages sent.
+    func rateBoards(for awards: [Award], boards: [Leaderboard]) -> [String: RateBoard] {
+        guard mode.usesRates else { return [:] }
+        var rateBoards: [String: RateBoard] = [:]
+        for award in awards where rateBoards[award.id] == nil {
+            rateBoards[award.id] = RateBoard.board(awardID: award.id, boards: boards, minMessages: minMessages)
+        }
+        return rateBoards
+    }
+
+    /// How one award is scored: this mode for a rate-able award with a per-message board, Totals for every other award.
+    func mode(of awardID: String, rateBoards: [String: RateBoard]) -> Mode {
+        rateBoards[awardID] == nil ? .totals : mode
+    }
+
+    /// The `AwardCap` contests for these awards, in the order given: each award's count slot unless it's scored per
+    /// message only, and a rate-able award's per-message slot when the mode uses rates.
+    func contests(for awards: [Award], boards: [Leaderboard], rateBoards: [String: RateBoard]) -> [AwardCap.Contest] {
+        awards.flatMap { award -> [AwardCap.Contest] in
+            let mode = mode(of: award.id, rateBoards: rateBoards)
+            var contests: [AwardCap.Contest] = []
+            if mode.usesTotals, let board = boards.first(where: { $0.id == award.boardID }) {
+                contests.append(AwardCap.Contest(awardID: award.id, pick: award.pick, entries: board.entries))
+            }
+            if mode.usesRates, let rate = rateBoards[award.id] {
+                contests.append(AwardCap.Contest(awardID: award.id, slot: .perMessage, pick: .most, entries: rate.leaderboard.entries,
+                                                 countsTowardCap: perMessageWinsCountTowardCap))
+            }
+            return contests
+        }
+    }
+}
+
 extension ArchiveStore {
     private func scoringURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-scoring.txt")

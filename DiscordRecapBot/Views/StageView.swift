@@ -207,8 +207,8 @@ private struct StageTile: View {
     private var winners: some View {
                 // Faces beside the names, not above, so a full column's short tiles keep their size.
                 HStack(spacing: 8) {
-                    AvatarStack(people: tile.winners.map(AvatarStack.Face.init(entry:)), size: 26)
-                    Text(twemoji: tile.winners.map(\.label).formatted(.list(type: .and)), size: 20)
+                    AvatarStack(people: tile.everyWinner.map(AvatarStack.Face.init(entry:)), size: 26)
+                    Text(twemoji: tile.everyWinner.map(\.label).formatted(.list(type: .and)), size: 20)
                         .font(.system(size: 20, weight: .bold))
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
@@ -323,7 +323,7 @@ private struct StageAward: View {
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            if tile.state == .revealed, phase > .drumroll, let winnerID = ProfileBackdrop.soloWinnerID(tile.winners) {
+            if tile.state == .revealed, phase > .drumroll, let winnerID = ProfileBackdrop.soloWinnerID(tile.everyWinner) {
                 StageWinnerBackdrop(userID: winnerID)
                     .transition(.opacity)
             }

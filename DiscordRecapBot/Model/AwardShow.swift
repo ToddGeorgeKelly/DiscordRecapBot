@@ -86,15 +86,44 @@ nonisolated struct AwardShow: Sendable {
         /// everything that labels a tile works the same for both.
         var award: Award
         var state: TileState
-        /// Everyone tied for the award. A pair award's entry holds both people. Empty for a Server Mosts tile.
+        /// Everyone tied for the award most overall (the count). A pair award's entry holds both people. Empty for a
+        /// Server Mosts tile, a tile scored per message only, and in Both when nobody has a count.
         var winners: [Leaderboard.Entry]
         /// Everyone who called it, sorted by name. Empty until revealed.
         var correctGuessers: [Person]
         /// The stat's top pick and runners-up, for a Server Mosts tile. These skip voting: opening one reveals it.
         var mosts: MostsCard? = nil
+        /// How this award is scored tonight: the show's mode for a rate-able award, Totals for every other one.
+        var scoring = ScoringSettings.Mode.totals
+        /// Everyone tied for the best rate per message, with their "53%" / "of their messages" / "412 of 777" text.
+        /// Empty unless the award is scored per message (or Both) and someone has the minimum messages.
+        var rateWinners: [RateBoard.Row] = []
+        /// Each correct guess and who it picked, sorted by guesser name. In Both a guess for either winner counts.
+        var correctCalls: [Call] = []
         var id: String { award.id }
         var isMosts: Bool { mosts != nil }
         var guessersLine: String { AwardShow.guessersLine(correctGuessers.map(\.name)) }
+
+        /// The same people won most overall and per message.
+        var isSweep: Bool {
+            !winners.isEmpty && Set(winners.map(\.id)) == Set(rateWinners.map(\.id))
+        }
+
+        /// Every winner once: the count winners, then rate winners who aren't also count winners. For avatars,
+        /// names, and the profile backdrop.
+        var everyWinner: [Leaderboard.Entry] {
+            let countIDs = Set(winners.map(\.id))
+            return winners + rateWinners.filter { !countIDs.contains($0.id) }.map(\.entry)
+        }
+
+        /// "Bean (Mochi)" for each correct call, for the stage's "Called it" line.
+        var callLabels: [String] { correctCalls.map { "\($0.guesser.name) (\($0.pick.name))" } }
+    }
+
+    /// A correct guess: who made it and the winner they picked.
+    struct Call: Hashable, Sendable {
+        var guesser: Person
+        var pick: Person
     }
 
     /// A column on tonight's grid: an award column, the Server Mosts column, or Other, which holds the tiles of
@@ -162,6 +191,9 @@ nonisolated struct AwardShow: Sendable {
     var awardSettings = AwardSettings() { didSet { applyCap() } }
     /// The host's max awards per person in the show; nil or zero is no limit. See `AwardCap` for who keeps what.
     var maxAwardsPerPerson: Int? { didSet { applyCap() } }
+    /// How the rate-able awards are scored: Totals, Per message, or Both. Set when the show is made; changing it
+    /// takes a restart.
+    let scoring: ScoringSettings
     /// Show the Server Mosts column. On by default; the host can leave it out.
     var includesServerMosts = true
     /// The award whose votes are open, if any.
@@ -170,9 +202,12 @@ nonisolated struct AwardShow: Sendable {
     private let awards: [Award]
     /// Every board, After Hours included, for judging which awards are cut.
     private let boards: [Leaderboard]
-    /// The show's winners after the limit; awards not on the grid are missing.
+    /// The rate-able awards' per-message boards by award ID, when the mode uses rates.
+    private let rateBoards: [String: RateBoard]
+    /// The show's winners after the limit, by `AwardCap.key` (award ID, or its per-message slot); awards not on the
+    /// grid are missing.
     private var winners: [String: [Leaderboard.Entry]] = [:]
-    /// Award ID → people the limit leaves out of it: not winners, not runners-up.
+    /// Slot key → people the limit leaves out of it: not winners, not runners-up.
     private var leftOut: [String: Set<String>] = [:]
     /// People the limit kicked in for, in the order they were capped.
     private var capped: [AwardCap.Capped] = []
@@ -205,8 +240,10 @@ nonisolated struct AwardShow: Sendable {
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
          awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil,
          serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(), mentioners: Mentioners = Mentioners(),
-         mostLiked: MostLiked = MostLiked(), shares: ShareOfTotal = ShareOfTotal()) {
+         mostLiked: MostLiked = MostLiked(), shares: ShareOfTotal = ShareOfTotal(), scoring: ScoringSettings = ScoringSettings()) {
         self.boards = boards + afterHoursBoards
+        self.scoring = scoring
+        rateBoards = scoring.rateBoards(for: awards, boards: boards)
         self.shares = shares
         self.gifs = gifs
         self.mentioners = mentioners
@@ -228,10 +265,8 @@ nonisolated struct AwardShow: Sendable {
 
     /// Works out the winners of the awards that could be on the grid, with the host's limit.
     private mutating func applyCap() {
-        let contests = Award.Column.allCases.flatMap { $0.awards(from: awards) }.compactMap { award -> AwardCap.Contest? in
-            guard isAllowed(award), let board = boards.first(where: { $0.id == award.boardID }) else { return nil }
-            return AwardCap.Contest(awardID: award.id, pick: award.pick, entries: board.entries)
-        }
+        let allowed = Award.Column.allCases.flatMap { $0.awards(from: awards) }.filter(isAllowed)
+        let contests = scoring.contests(for: allowed, boards: boards, rateBoards: rateBoards)
         let outcome = AwardCap.apply(to: contests, limit: maxAwardsPerPerson)
         winners = outcome.winners
         leftOut = outcome.leftOut
@@ -330,8 +365,12 @@ nonisolated struct AwardShow: Sendable {
             let tiles = column.awards(from: awards).compactMap { award -> Tile? in
                 let id = award.id
                 guard isOnGrid(id) else { return nil }
-                return Tile(award: award, state: state(of: id), winners: winners[id] ?? [],
-                            correctGuessers: correctGuessers(for: id).map(person).sorted { ($0.name, $0.id) < ($1.name, $1.id) })
+                let calls = correctGuessers(for: id).map { Call(guesser: person($0.guesser), pick: person($0.pick)) }
+                    .sorted { ($0.guesser.name, $0.guesser.id) < ($1.guesser.name, $1.guesser.id) }
+                let rateRows = rateBoards[id]?.rows ?? []
+                let rateWinners = (winners[AwardCap.key(id, .perMessage)] ?? []).compactMap { entry in rateRows.first { $0.id == entry.id } }
+                return Tile(award: award, state: state(of: id), winners: winners[id] ?? [], correctGuessers: calls.map(\.guesser),
+                            scoring: scoring.mode(of: id, rateBoards: rateBoards), rateWinners: rateWinners, correctCalls: calls)
             }
             if tiles.isEmpty { continue }
             if column == .afterHours {
@@ -387,10 +426,11 @@ nonisolated struct AwardShow: Sendable {
         candidates.filter { $0.id != hostID }.sorted { ($0.names.first ?? $0.id, $0.id) < ($1.names.first ?? $1.id, $1.id) }
     }
 
-    /// The next people below the winners, best first. "Least" awards count up from the bottom; nobody with zero
+    /// The next people below the count winners, best first. "Least" awards count up from the bottom; nobody with zero
     /// is a runner-up unless zero can win. Certified Banger's are the next two messages, which can be the winner's own.
+    /// None on an award scored per message only (see `rateRunnersUp`).
     func runnersUp(for awardID: String, count: Int? = nil) -> [Leaderboard.Entry] {
-        guard let award = awards.first(where: { $0.id == awardID }),
+        guard scoring.mode(of: awardID, rateBoards: rateBoards).usesTotals, let award = awards.first(where: { $0.id == awardID }),
               let board = boards.first(where: { $0.id == award.boardID }) else { return [] }
         let count = count ?? (award.boardID == MostLiked.boardID ? Self.likedRunnersUp : 4)
         let winnerIDs = Set((winners[awardID] ?? []).map(\.id))
@@ -403,10 +443,23 @@ nonisolated struct AwardShow: Sendable {
         return Array(ordered.filter { !winnerIDs.contains($0.id) && out.isDisjoint(with: $0.people) }.prefix(count))
     }
 
-    /// The people who'd get a revealed tile's winner role: every tied winner and both halves of a pair, never a bot
-    /// or a hidden person. Empty for a Server Mosts tile.
+    /// The next people below the per-message winners, best rate first, nobody at 0%. Empty unless the award is
+    /// scored per message (or Both).
+    func rateRunnersUp(for awardID: String, count: Int = 4) -> [RateBoard.Row] {
+        guard let board = rateBoards[awardID] else { return [] }
+        let key = AwardCap.key(awardID, .perMessage)
+        let winnerIDs = Set((winners[key] ?? []).map(\.id))
+        let out = leftOut[key] ?? []
+        return Array(board.rows.filter { $0.rate > 0 && !winnerIDs.contains($0.id) && out.isDisjoint(with: $0.people) }.prefix(count))
+    }
+
+    /// A rate-able award's whole per-message board (everyone with the minimum messages), when it's scored per message.
+    func rateBoard(for awardID: String) -> RateBoard? { rateBoards[awardID] }
+
+    /// The people who'd get a revealed tile's winner role: every tied winner on both sides and both halves of a
+    /// pair, never a bot or a hidden person. Empty for a Server Mosts tile.
     func roleWinners(of tile: Tile) -> Set<String> {
-        Set(tile.winners.flatMap(\.people)).subtracting(botIDs).subtracting(hidden)
+        Set(tile.everyWinner.flatMap(\.people)).subtracting(botIDs).subtracting(hidden)
     }
 
     // MARK: Most Wanted
@@ -438,10 +491,11 @@ nonisolated struct AwardShow: Sendable {
 
     // MARK: Share of total
 
-    /// A person row's share of the award's server-wide total, e.g. "17% of all messages". Nil for a Server Mosts
-    /// tile, a pair, or an award that isn't a slice of a total.
+    /// A count row's share of the award's server-wide total, e.g. "17% of all messages". Nil for a Server Mosts
+    /// tile, a pair, an award that isn't a slice of a total, or a tile scored per message only. Per-message rows
+    /// never have one: show their `RateBoard.Row` text instead.
     func share(for entry: Leaderboard.Entry, on tile: Tile) -> ShareOfTotal.Share? {
-        guard !tile.isMosts, entry.people == [entry.id] else { return nil }
+        guard !tile.isMosts, tile.scoring.usesTotals, entry.people == [entry.id] else { return nil }
         return shares.share(value: entry.value, boardID: tile.award.boardID)
     }
 
@@ -468,7 +522,8 @@ nonisolated struct AwardShow: Sendable {
     var gifsToPrefetch: [GIFRef] {
         var refs: [GIFRef] = []
         for tile in tiles.flatMap(\.tiles) where playsGIFs(tile) {
-            let entries = tile.mosts.map { [$0.top] + $0.runnersUp } ?? tile.winners + runnersUp(for: tile.id)
+            let entries = tile.mosts.map { [$0.top] + $0.runnersUp }
+                ?? tile.everyWinner + runnersUp(for: tile.id) + rateRunnersUp(for: tile.id).map(\.entry)
             for entry in entries {
                 if let ref = gif(for: entry, on: tile), !refs.contains(where: { $0.key == ref.key }) { refs.append(ref) }
             }
@@ -486,7 +541,7 @@ nonisolated struct AwardShow: Sendable {
         var points: [String: Int] = [:]
         for (awardID, votes) in revealed {
             for voter in votes.keys where points[voter] == nil { points[voter] = 0 }
-            for voter in correctGuessers(for: awardID) { points[voter, default: 0] += 1 }
+            for call in correctGuessers(for: awardID) { points[call.guesser, default: 0] += 1 }
         }
         let sorted = points.map { (id: $0.key, name: name(of: $0.key), points: $0.value) }
             .sorted { ($1.points, $0.name, $0.id) < ($0.points, $1.name, $1.id) }
@@ -510,7 +565,7 @@ nonisolated struct AwardShow: Sendable {
         if Self.isMostsID(awardID) {
             return includesServerMosts && mostsBoards.contains { Self.mostsPrefix + $0.id == awardID }
         }
-        guard winners[awardID] != nil, let award = awards.first(where: { $0.id == awardID }) else { return false }
+        guard winners[awardID] != nil || winners[AwardCap.key(awardID, .perMessage)] != nil, let award = awards.first(where: { $0.id == awardID }) else { return false }
         return isAllowed(award)
     }
 
@@ -520,10 +575,11 @@ nonisolated struct AwardShow: Sendable {
             && (includesAfterHours || award.column != .afterHours)
     }
 
-    private func correctGuessers(for awardID: String) -> [String] {
+    /// Each voter who picked a winner on either side, with their pick.
+    private func correctGuessers(for awardID: String) -> [(guesser: String, pick: String)] {
         guard let votes = revealed[awardID] else { return [] }
-        let winningPeople = Set((winners[awardID] ?? []).flatMap(\.people))
-        return votes.filter { winningPeople.contains($0.value) }.map(\.key)
+        let winningPeople = Set(((winners[awardID] ?? []) + (winners[AwardCap.key(awardID, .perMessage)] ?? [])).flatMap(\.people))
+        return votes.filter { winningPeople.contains($0.value) }.map { ($0.key, $0.value) }
     }
 
     /// A user's display name, or the ID when they're unknown.

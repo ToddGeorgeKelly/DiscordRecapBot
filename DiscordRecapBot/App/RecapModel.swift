@@ -121,12 +121,13 @@ nonisolated struct ServerResults: Sendable {
     /// A fresh awards show with this server's awards, renames, cut settings, and hidden people.
     /// After Hours tiles are on when the server has NSFW channels, as in the sidebar.
     /// `maxAwardsPerPerson` is the host's limit for the show only (nil = none); the sidebar keeps the true winners.
-    /// `rareShares` is when the rare awards show their share of the total.
-    func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil, rareShares: ShareOfTotal.RareRule = ShareOfTotal.RareRule()) -> AwardShow {
+    /// `rareShares` is when the rare awards show their share of the total. `scoring` is how the rate-able awards are scored.
+    func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil, rareShares: ShareOfTotal.RareRule = ShareOfTotal.RareRule(),
+                  scoring: ScoringSettings = ScoringSettings()) -> AwardShow {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
                              awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson,
                              serverMosts: serverMosts.stats, gifs: serverMosts.gifs, mentioners: mentioners,
-                             mostLiked: mostLiked, shares: shares(rareRule: rareShares))
+                             mostLiked: mostLiked, shares: shares(rareRule: rareShares), scoring: scoring)
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }

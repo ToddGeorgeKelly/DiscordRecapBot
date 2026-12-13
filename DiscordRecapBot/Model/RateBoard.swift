@@ -32,6 +32,11 @@ nonisolated struct RateBoard: Hashable, Sendable {
         /// What a per-message rate counts, e.g. ("reply", "replies"). Unused for percents.
         var unit: Unit
 
+        /// The row as a plain leaderboard entry: value = the rate, detail = the raw line.
+        var entry: Leaderboard.Entry {
+            Leaderboard.Entry(id: id, label: label, value: rate, detail: detailText, people: people)
+        }
+
         /// The big number: "53%" ("<1%" for a sliver), or "1.4".
         var valueText: String {
             switch display {
@@ -129,6 +134,6 @@ nonisolated struct RateBoard: Hashable, Sendable {
     var leaderboard: Leaderboard {
         Leaderboard(id: boardID + ".perMessage", title: "Per message", blurb: "Min. \(minMessages) messages.",
                     category: .style,
-                    entries: rows.map { Leaderboard.Entry(id: $0.id, label: $0.label, value: $0.rate, detail: $0.detailText, people: $0.people) })
+                    entries: rows.map(\.entry))
     }
 }

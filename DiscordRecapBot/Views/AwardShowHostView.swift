@@ -363,9 +363,9 @@ struct AwardShowHostView: View {
                 Button("Show") { update { $0.select(tile.id) } }
             case .revealed:
                 if tile.mosts == nil {
-                    ForEach(tile.winners) { PersonAvatar(entry: $0, size: 20) }
+                    ForEach(tile.everyWinner) { PersonAvatar(entry: $0, size: 20) }
                 }
-                Text(twemoji: tile.mosts?.top.label ?? tile.winners.map(\.label).formatted(.list(type: .and)))
+                Text(twemoji: tile.mosts?.top.label ?? tile.everyWinner.map(\.label).formatted(.list(type: .and)))
                     .foregroundStyle(.secondary)
                 Button("Show") { update { $0.select(tile.id) } }
                 Button("Run Again") { update { $0.runAgain(tile.id) } }

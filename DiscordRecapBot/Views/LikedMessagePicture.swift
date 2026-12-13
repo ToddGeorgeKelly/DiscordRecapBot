@@ -18,6 +18,7 @@ struct LikedMessageContent<Quote: View>: View {
     @ViewBuilder let quote: (_ text: String, _ isCaption: Bool) -> Quote
     @Environment(\.stageAvatars) private var avatars
     @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.snapshotMotion) private var motion
     @Environment(\.animatesProfileArt) private var animates
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loaded: LoadedLikedPicture?
@@ -26,7 +27,8 @@ struct LikedMessageContent<Quote: View>: View {
     var body: some View {
         Group {
             if let picture = loaded ?? (isSnapshot ? LoadedLikedPicture(avatars.likedImages?.cached(for: message)) : nil) {
-                let image = LikedPicture(picture: picture, frames: frames, maxWidth: maxImageWidth, maxHeight: maxImageHeight,
+                let image = LikedPicture(picture: picture, frames: frames, frame: isSnapshot ? motion?.frame(for: picture.moving) : nil,
+                                         maxWidth: maxImageWidth, maxHeight: maxImageHeight,
                                          badgeSize: badgeSize, cornerRadius: cornerRadius)
                 let caption = message.caption(linkTitle: picture.title)
                 if captionBeside {
@@ -66,12 +68,15 @@ struct LoadedLikedPicture: Equatable {
     var image: NSImage
     var moreCount: Int
     var title: String?
+    /// The file whose frames play where the picture moves.
+    var moving: URL?
 
     init?(_ cached: LikedImageCache.Cached?) {
         guard let cached, let image = NSImage(contentsOf: cached.file) else { return nil }
         self.image = image
         moreCount = cached.moreCount
         title = cached.title
+        moving = cached.moving
     }
 }
 
@@ -82,6 +87,8 @@ private struct LikedPicture: View {
     let picture: LoadedLikedPicture
     /// A GIF's frames, played in place of the still once loaded.
     let frames: GIFFrames?
+    /// A moving post's frame of the moment, drawn in place of the still.
+    let frame: CGImage?
     let maxWidth: CGFloat
     let maxHeight: CGFloat
     let badgeSize: CGFloat
@@ -110,6 +117,8 @@ private struct LikedPicture: View {
             if let frames {
                 // The video's frame may be a little off the still's shape; filling keeps the corners on the picture.
                 AnimatedFrames(frames: frames, isPaused: false, contentMode: .fill)
+            } else if let frame {
+                Image(decorative: frame, scale: 1).resizable().scaledToFill()
             } else {
                 Image(nsImage: picture.image)
                     .resizable()

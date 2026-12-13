@@ -948,13 +948,14 @@ private struct StageWinnerBackdrop: View {
     let userID: String
     @Environment(\.stageAvatars) private var avatars
     @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.snapshotMotion) private var motion
     @Environment(\.animatesProfileArt) private var animates
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let art = avatars.art(userID: userID)
         let backdrop = ProfileBackdrop(art: art, animates: animates, isSnapshot: isSnapshot, reduceMotion: reduceMotion,
-                                       isProfilePending: avatars.isProfilePending(userID: userID))
+                                       isProfilePending: avatars.isProfilePending(userID: userID), postsMotion: motion != nil)
         ZStack {
             if backdrop.still != nil || backdrop.isProfilePending {
                 ProfileBannerView(backdrop: backdrop)
@@ -1374,7 +1375,8 @@ struct AvatarCircle: View {
 }
 
 /// An avatar decoration drawn centered over an avatar of `size`, at `scale` times its size (Discord's frames overhang
-/// the avatar). Still unless `animatesProfileArt` is on and it's not a snapshot; nothing when they wear none.
+/// the avatar). Still unless `animatesProfileArt` is on and it's not a snapshot (or it's a moving post); nothing when
+/// they wear none.
 struct AvatarDecoration: View {
     static let scale: CGFloat = 1.2
 
@@ -1383,11 +1385,12 @@ struct AvatarDecoration: View {
     @Environment(\.stageAvatars) private var avatars
     @Environment(\.stageIsSnapshot) private var isSnapshot
     @Environment(\.animatesProfileArt) private var animates
+    @Environment(\.snapshotMotion) private var motion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var still: NSImage?
     @State private var frames: GIFFrames?
 
-    private var animated: Bool { animates && !isSnapshot }
+    private var animated: Bool { animates && (!isSnapshot || motion != nil) }
     private var stillImage: CDNImage? { art?.decoration() }
     private var movingImage: CDNImage? { animated ? art?.decoration(animated: true) : nil }
 
@@ -1395,6 +1398,9 @@ struct AvatarDecoration: View {
         ZStack {
             if let frames {
                 AnimatedFrames(frames: frames, isPaused: reduceMotion)
+            } else if isSnapshot, movingImage?.isAnimated == true,
+                      let frame = motion?.frame(for: movingImage.flatMap { avatars.cache?.fileURL(for: $0) }) {
+                Image(decorative: frame, scale: 1).resizable().scaledToFit()
             } else if let image = still ?? (isSnapshot ? stillImage.flatMap(avatars.cachedImage) : nil) {
                 Image(nsImage: image).resizable().scaledToFit()
             }

@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import Testing
 @testable import DiscordRecapBot
 
@@ -99,5 +101,74 @@ struct SlideRendererTests {
         let slide = try #require(await SlideRenderer.png(of: recap, avatars: StageAvatars(likedImages: likedImages)))
 
         #expect(try greenPixels(slide) > 1000)
+    }
+
+    // MARK: Moving slides
+
+    /// A looping GIF flashing green and blue, `count` frames a tenth of a second each.
+    func flashingGIF(count: Int = 6, size: Int = 200) throws -> Data {
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, count, nil))
+        CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for index in 0..<count {
+            let frame = try #require(NSBitmapImageRep(data: avatarPNG(index.isMultiple(of: 2) ? .green : .blue, size: size))?.cgImage)
+            CGImageDestinationAddImage(destination, frame,
+                                       [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
+        }
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    func likedImages(_ data: Data, pathExtension: String, ids: [String]) -> LikedImageCache {
+        let cache = LikedImageCache(directory: directory)
+        for id in ids {
+            let message = LikedMessage(id: id, channelID: "general", authorID: "", authorName: "", timestamp: .now, quote: "", likes: 1)
+            #expect(cache.store(data, pathExtension: pathExtension, moreCount: 0, for: message) != nil)
+        }
+        return cache
+    }
+
+    @Test func aSlideWithALikedGIFIsPostedAsAnAnimatedGIFWhenTheHostWantsIt() async throws {
+        let session = StagePreviewData.likedSession(pictures: true)
+        let avatars = StageAvatars(likedImages: likedImages(try flashingGIF(), pathExtension: "gif", ids: ["1", "2"]))
+
+        let moving = try #require(await SlideRenderer.image(of: session, serverName: "The Group Chat", avatars: avatars, animated: true))
+        let still = try #require(await SlideRenderer.image(of: session, serverName: "The Group Chat", avatars: avatars, animated: false))
+
+        #expect(AnimatedGIF.isGIF(moving))
+        let source = try #require(CGImageSourceCreateWithData(moving as CFData, nil))
+        #expect(CGImageSourceGetCount(source) >= 2)
+        #expect(moving.count <= AnimatedGIF.uploadLimit)
+        let first = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let second = try #require(CGImageSourceCreateImageAtIndex(source, 1, nil))
+        #expect(first.dataProvider?.data as Data? != second.dataProvider?.data as Data?, "the GIF moves from frame to frame")
+        #expect(!AnimatedGIF.isGIF(still), "switch off: the PNG, as before")
+        #expect(try greenPixels(still) > 1000)
+        if ProcessInfo.processInfo.environment["DRB_PRINT_SLIDE"] != nil {
+            print("GIFB64 " + moving.base64EncodedString())
+        }
+    }
+
+    @Test func aSlideWithNothingMovingStaysAPNG() async throws {
+        let session = StagePreviewData.likedSession(pictures: true)
+        let stillPictures = StageAvatars(likedImages: likedImages(avatarPNG(.green, size: 400), pathExtension: "jpg", ids: ["1", "2"]))
+        let singleFrame = StageAvatars(likedImages: likedImages(try flashingGIF(count: 1), pathExtension: "gif", ids: ["1", "2"]))
+
+        for avatars in [stillPictures, singleFrame, StageAvatars()] {
+            let slide = try #require(await SlideRenderer.image(of: session, serverName: "The Group Chat", avatars: avatars, animated: true))
+            #expect(!AnimatedGIF.isGIF(slide))
+            #expect(NSBitmapImageRep(data: slide)?.pixelsWide == 1920)
+        }
+    }
+
+    @Test func aRecapWithALikedGIFIsAnAnimatedGIF() async throws {
+        let recap = RecapPreviewData.full
+        let message = try #require(recap.likedMessage)
+        let avatars = StageAvatars(likedImages: likedImages(try flashingGIF(), pathExtension: "gif", ids: [message.id]))
+
+        let slide = try #require(await SlideRenderer.image(of: recap, avatars: avatars, animated: true))
+
+        #expect(AnimatedGIF.isGIF(slide))
+        #expect(CGImageSourceCreateWithData(slide as CFData, nil).map(CGImageSourceGetCount) ?? 0 >= 2)
     }
 }

@@ -15,6 +15,7 @@ struct RecapSlideView: View {
     var onPickGIF: (() -> Void)? = nil
     @Environment(\.stageAvatars) private var avatars
     @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.snapshotMotion) private var motion
     @Environment(\.animatesProfileArt) private var animates
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -36,7 +37,8 @@ struct RecapSlideView: View {
         .background {
             RecapBackdrop(backdrop: ProfileBackdrop(art: avatars.art(userID: recap.userID), animates: animates,
                                                     isSnapshot: isSnapshot, reduceMotion: reduceMotion,
-                                                    isProfilePending: avatars.isProfilePending(userID: recap.userID)))
+                                                    isProfilePending: avatars.isProfilePending(userID: recap.userID),
+                                                    postsMotion: motion != nil))
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)

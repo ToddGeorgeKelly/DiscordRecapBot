@@ -17,6 +17,7 @@ struct ProfileBannerView: View {
     let backdrop: ProfileBackdrop
     @Environment(\.stageAvatars) private var avatars
     @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.snapshotMotion) private var motion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var still: NSImage?
     @State private var frames: GIFFrames?
@@ -28,6 +29,10 @@ struct ProfileBannerView: View {
             .overlay {
                 if let frames {
                     AnimatedFrames(frames: frames, isPaused: reduceMotion, contentMode: .fill)
+                } else if isSnapshot, let frame = motion?.frame(for: backdrop.moving.flatMap { avatars.cache?.fileURL(for: $0) }) {
+                    Image(decorative: frame, scale: 1)
+                        .resizable()
+                        .scaledToFill()
                 } else if let image = still ?? (isSnapshot ? backdrop.still.flatMap(avatars.cachedImage) : nil) {
                     Image(nsImage: image)
                         .resizable()

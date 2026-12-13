@@ -8,13 +8,15 @@ extension EnvironmentValues {
 }
 
 /// A GIF on a GIF slide, looping once it's downloaded and decoded. Its name shows until then, and stays when it
-/// can't be had (offline, deleted message, no bot token). In a posted slide it's its first frame, read from the cache.
+/// can't be had (offline, deleted message, no bot token). In a posted slide it's its first frame, read from the cache,
+/// or its frame of the moment in a moving post (`snapshotMotion`).
 struct StageGIF: View {
     let ref: GIFRef?
     let width: CGFloat
     let height: CGFloat
     @Environment(\.stageGIFs) private var cache
     @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.snapshotMotion) private var motion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var frames: GIFFrames?
     @State private var failed = false
@@ -22,7 +24,9 @@ struct StageGIF: View {
     var body: some View {
         ZStack {
             if isSnapshot {
-                if let still = ref.flatMap({ cache?.stillFile(for: $0) }).flatMap(NSImage.init(contentsOf:)) {
+                if let frame = motion?.frame(for: ref.flatMap { cache?.cachedFile(for: $0) }) {
+                    Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                } else if let still = ref.flatMap({ cache?.stillFile(for: $0) }).flatMap(NSImage.init(contentsOf:)) {
                     Image(nsImage: still).resizable().scaledToFit()
                 } else {
                     placeholder

@@ -262,6 +262,22 @@ final class RecapModel {
     #endif
     /// Running awards shows, one per server, shared by the host page and the stage window. Kept in memory only.
     var shows: [String: ShowSession] = [:]
+    /// The show's music, shared by every server's stage.
+    let music = MusicDirector()
+    /// Servers whose stage shows "Please stand by" over whatever's on it. Kept in memory only.
+    private(set) var standingBy: Set<String> = []
+
+    func isStandingBy(guildID: String) -> Bool { standingBy.contains(guildID) }
+
+    /// Puts "Please stand by" up on the stage, or takes it down so the stage is back where it was.
+    func setStandingBy(_ on: Bool, guildID: String) {
+        if on { standingBy.insert(guildID) } else { standingBy.remove(guildID) }
+    }
+
+    /// The music section for this server's stage.
+    func musicSection(guildID: String) -> ShowMusic.Section? {
+        ShowMusic.section(for: shows[guildID], standingBy: isStandingBy(guildID: guildID))
+    }
     private(set) var progress: ScanProgress?
     private(set) var isConnecting = false
     var errorMessage: String?

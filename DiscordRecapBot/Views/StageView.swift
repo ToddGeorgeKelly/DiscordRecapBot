@@ -15,7 +15,8 @@ struct StageView: View {
     var body: some View {
         GeometryReader { proxy in
             let scale = min(proxy.size.width / Self.size.width, proxy.size.height / Self.size.height)
-            StageContent(session: model.shows[guildID], serverName: serverName, update: update)
+            StageContent(session: model.shows[guildID], serverName: serverName,
+                         standingBy: model.isStandingBy(guildID: guildID), update: update)
                 .frame(width: Self.size.width, height: Self.size.height)
                 .scaleEffect(scale)
                 .frame(width: proxy.size.width, height: proxy.size.height)
@@ -34,13 +35,19 @@ struct StageView: View {
         .onKeyPress(.rightArrow) { update { $0.advance() }; return .handled }
         .onKeyPress(.leftArrow) { update { $0.previous() }; return .handled }
         .onKeyPress(.escape) { update { $0.backToGrid() }; return .handled }
+        .onKeyPress("m") { model.music.toggleMute(); return .handled }
+        // The music follows whatever's on this stage while its window is open.
+        .onChange(of: model.musicSection(guildID: guildID), initial: true) { model.music.enter($1) }
+        .onDisappear { model.music.enter(nil) }
     }
 
     private var serverName: String {
         model.results[guildID]?.archive.guildName ?? model.savedServers.first { $0.guildID == guildID }?.guildName ?? "Server"
     }
 
+    /// Stage keys don't move the show on behind "Please stand by"; the host takes it down first.
     private func update(_ change: (inout ShowSession) -> Void) {
+        guard !model.isStandingBy(guildID: guildID) else { return }
         withAnimation(.spring(duration: 0.5)) { model.updateShow(guildID: guildID, change) }
     }
 }
@@ -49,12 +56,17 @@ struct StageView: View {
 struct StageContent: View {
     let session: ShowSession?
     let serverName: String
+    /// "Please stand by" covers the stage; underneath, it stays where it was.
+    var standingBy = false
     var update: (_ change: (inout ShowSession) -> Void) -> Void = { _ in }
 
     var body: some View {
         ZStack {
             StageBackground()
-            if let session {
+            if standingBy {
+                StageStandBy(serverName: serverName)
+                    .transition(.opacity)
+            } else if let session {
                 screen(session)
                     .id(session.screen)
                     .transition(.asymmetric(insertion: .scale(scale: 0.85).combined(with: .opacity),
@@ -91,6 +103,24 @@ struct StageContent: View {
             }
         case .scoreboard:
             StageScoreboard(scores: session.show.scoreboard)
+        }
+    }
+}
+
+// MARK: Stand by
+
+/// The host's "Please stand by" screen: before the show, or any time something needs fixing.
+private struct StageStandBy: View {
+    let serverName: String
+
+    var body: some View {
+        VStack(spacing: 28) {
+            EmojiImage("📺", size: 176)
+            Text("Please stand by")
+                .font(.system(size: 96, weight: .heavy))
+            Text("\(serverName) Awards will be right back")
+                .font(.system(size: 40))
+                .foregroundStyle(.white.opacity(0.6))
         }
     }
 }
@@ -1882,6 +1912,11 @@ extension Award.Column {
 
 #Preview("Grid") {
     StageContent(session: StagePreviewData.session(), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Stand by") {
+    StageContent(session: StagePreviewData.session(), serverName: "The Group Chat", standingBy: true)
         .frame(width: 1920, height: 1080)
 }
 

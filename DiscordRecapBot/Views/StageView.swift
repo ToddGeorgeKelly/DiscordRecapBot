@@ -574,49 +574,21 @@ private struct StageAward: View {
     }
 
     private var soloReveal: some View {
-        VStack(spacing: quotesExamples ? 20 : 28) {
+        VStack(spacing: 28) {
             let winners = soloWinners
             let mentioners = winners.count == 1 ? show.topMentioners(of: winners[0].entry, on: tile) : []
             // A big rate and the mentioners row don't both fit at full size.
             let tight = layout == .rates && !mentioners.isEmpty
-            HStack(alignment: .top, spacing: 64) {
-                ForEach(winners) { row in
-                    let winner = row.entry
-                    if let message = show.likedMessage(for: winner, on: tile) {
-                        StageLikedMessage(message: message, countLabel: show.likeCountLabel(message.likes),
-                                          isShared: winners.count > 1)
-                    } else if playsGIFs {
-                        // The GIF beside the winner, smaller when several share the award.
-                        let isShared = winners.count > 1
-                        HStack(spacing: 32) {
-                            StagePerson(entry: winner, size: isShared ? 110 : 140, nameSize: isShared ? 36 : 44, highlight: true,
-                                        share: show.share(for: winner, on: tile), rate: row.rate)
-                                .frame(maxWidth: isShared ? 260 : 400)
-                                .fixedSize(horizontal: true, vertical: false)
-                            StageGIF(ref: show.gif(for: winner, on: tile), width: isShared ? 300 : 440, height: isShared ? 169 : 248)
-                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.yellow, lineWidth: 4) }
-                                .shadow(color: .yellow.opacity(0.35), radius: 24)
-                        }
-                    } else {
-                        // A message award quotes one of the winner's matches; there's only room when one or two win.
-                        let example = winners.count <= 2 ? show.example(for: winner, on: tile) : nil
-                        let size: CGFloat = switch winners.count {
-                        case 1: tight ? 150 : example == nil ? 200 : 120
-                        case 2: example == nil ? 180 : 110
-                        default: 140
-                        }
-                        VStack(spacing: 16) {
-                            StagePerson(entry: winner, size: size, nameSize: tight ? 40 : 48, highlight: true,
-                                        share: show.share(for: winner, on: tile), rate: row.rate)
-                            if let example {
-                                StageExampleQuote(example: example, isShared: winners.count > 1)
-                            }
-                        }
+            // Extras (a quoted message, who pinged them) go beside the winners when the row fits the stage's width,
+            // else under them.
+            ViewThatFits(in: .horizontal) {
+                winnersRow(winners, mentioners: mentioners, tight: tight, extrasBeside: true)
+                VStack(spacing: quotesExamples ? 20 : 28) {
+                    winnersRow(winners, mentioners: mentioners, tight: tight, extrasBeside: false)
+                    if !mentioners.isEmpty {
+                        StageMentioners(entries: mentioners)
                     }
                 }
-            }
-            if !mentioners.isEmpty {
-                StageMentioners(entries: mentioners)
             }
             let runnersUp = soloRunnersUp
             if !runnersUp.isEmpty {
@@ -640,6 +612,63 @@ private struct StageAward: View {
                 .opacity(0.85)
             }
             guessersRow
+        }
+    }
+
+    /// The one-sided reveal's winners in a row. With `extrasBeside`, each winner's quote (and the mentioners, for a
+    /// single winner) sit to their right; otherwise the quote sits under them and the caller puts the mentioners below.
+    private func winnersRow(_ winners: [RevealRow], mentioners: [Leaderboard.Entry], tight: Bool, extrasBeside: Bool) -> some View {
+        HStack(alignment: extrasBeside ? .center : .top, spacing: 64) {
+            ForEach(winners) { row in
+                let winner = row.entry
+                if let message = show.likedMessage(for: winner, on: tile) {
+                    StageLikedMessage(message: message, countLabel: show.likeCountLabel(message.likes),
+                                      isShared: winners.count > 1)
+                } else if playsGIFs {
+                    // The GIF beside the winner, smaller when several share the award.
+                    let isShared = winners.count > 1
+                    HStack(spacing: 32) {
+                        StagePerson(entry: winner, size: isShared ? 110 : 140, nameSize: isShared ? 36 : 44, highlight: true,
+                                    share: show.share(for: winner, on: tile), rate: row.rate)
+                            .frame(maxWidth: isShared ? 260 : 400)
+                            .fixedSize(horizontal: true, vertical: false)
+                        StageGIF(ref: show.gif(for: winner, on: tile), width: isShared ? 300 : 440, height: isShared ? 169 : 248)
+                            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.yellow, lineWidth: 4) }
+                            .shadow(color: .yellow.opacity(0.35), radius: 24)
+                    }
+                } else {
+                    // A message award quotes one of the winner's matches; there's only room when one or two win.
+                    let example = winners.count <= 2 ? show.example(for: winner, on: tile) : nil
+                    let beside = extrasBeside && (example != nil || !mentioners.isEmpty)
+                    let size: CGFloat = switch winners.count {
+                    case 1: tight ? 150 : example == nil || beside ? 200 : 120
+                    case 2: example == nil || beside ? 180 : 110
+                    default: 140
+                    }
+                    let person = StagePerson(entry: winner, size: size, nameSize: tight ? 40 : 48, highlight: true,
+                                             share: show.share(for: winner, on: tile), rate: row.rate)
+                    if beside {
+                        HStack(alignment: .center, spacing: 48) {
+                            person.fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 24) {
+                                if let example {
+                                    StageExampleQuote(example: example, isShared: winners.count > 1, isBeside: true)
+                                }
+                                if !mentioners.isEmpty {
+                                    StageMentioners(entries: mentioners)
+                                }
+                            }
+                        }
+                    } else {
+                        VStack(spacing: 16) {
+                            person
+                            if let example {
+                                StageExampleQuote(example: example, isShared: winners.count > 1)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -952,13 +981,15 @@ private struct StageExampleQuote: View {
     let example: AwardExamples.Example
     /// Narrower when two winners sit side by side.
     let isShared: Bool
+    /// Beside the winner rather than under them: reads from the left.
+    var isBeside = false
 
     var body: some View {
         let quoteSize: CGFloat = isShared ? 26 : 32
-        VStack(spacing: 8) {
+        VStack(alignment: isBeside ? .leading : .center, spacing: 8) {
             Text(twemoji: "“\(AwardExamples.truncated(example.text, limit: isShared ? 80 : 130))”", size: quoteSize)
                 .font(.system(size: quoteSize, weight: .semibold))
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(isBeside ? .leading : .center)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             Text("\(example.channel) · \(example.date.formatted(.dateTime.month(.abbreviated).day()))")
@@ -1666,6 +1697,13 @@ extension Award.Column {
                  serverName: "The Group Chat")
         .environment(\.stageIsSnapshot, true)
         .frame(width: 1920, height: 1080)
+}
+
+#Preview("Accidental Pangram reveal, narrow stage falls back to the quote below") {
+    StageContent(session: StagePreviewData.session(revealing: "pangram", examples: StagePreviewData.examples),
+                 serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1100, height: 1080)
 }
 
 #Preview("Most Wanted reveal") {

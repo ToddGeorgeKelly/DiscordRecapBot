@@ -67,6 +67,8 @@ struct StageGIF: View {
 struct AnimatedFrames: View {
     let frames: GIFFrames
     let isPaused: Bool
+    /// `.fill` covers the frame (cropping), as banners do.
+    var contentMode: ContentMode = .fit
     @State private var start = Date.now
 
     var body: some View {
@@ -74,7 +76,7 @@ struct AnimatedFrames: View {
             let index = isPaused ? 0 : frames.index(at: context.date.timeIntervalSince(start))
             Image(decorative: frames.images[index], scale: 1)
                 .resizable()
-                .scaledToFit()
+                .aspectRatio(contentMode: contentMode)
         }
     }
 }

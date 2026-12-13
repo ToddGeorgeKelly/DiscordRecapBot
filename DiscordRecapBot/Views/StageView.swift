@@ -322,6 +322,12 @@ private struct StageAward: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if tile.state == .revealed, phase > .drumroll, let winnerID = ProfileBackdrop.soloWinnerID(tile.winners) {
+                StageWinnerBackdrop(userID: winnerID)
+                    .transition(.opacity)
+            }
+        }
         .overlay {
             if tile.state == .revealed, phase == .drumroll {
                 drumroll.transition(.opacity)
@@ -466,7 +472,8 @@ private struct StageAward: View {
                                 .shadow(color: .yellow.opacity(0.35), radius: 24)
                         }
                     } else {
-                        StagePerson(entry: winner, size: tile.winners.count > 2 ? 140 : 180, nameSize: 48, highlight: true)
+                        let size: CGFloat = switch tile.winners.count { case 1: 200; case 2: 180; default: 140 }
+                        StagePerson(entry: winner, size: size, nameSize: 48, highlight: true)
                     }
                 }
             }
@@ -508,6 +515,38 @@ private struct StageAward: View {
                 .opacity(phase == .guessers ? 1 : 0)
                 .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
         }
+    }
+}
+
+/// A lone winner's banner, blurred and dimmed behind the whole reveal and brightest around them. It moves on the live
+/// stage when animated (unless Reduce Motion is on) and is still in posted slides. With no banner, a soft glow in their
+/// profile color, or nothing when they have neither.
+private struct StageWinnerBackdrop: View {
+    let userID: String
+    @Environment(\.stageAvatars) private var avatars
+    @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.animatesProfileArt) private var animates
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let art = avatars.art(userID: userID)
+        let backdrop = ProfileBackdrop(art: art, animates: animates, isSnapshot: isSnapshot, reduceMotion: reduceMotion)
+        ZStack {
+            if backdrop.still != nil {
+                ProfileBannerView(backdrop: backdrop)
+                    .blur(radius: 24)
+                    .overlay { Color.black.opacity(0.35) }
+                    .mask {
+                        RadialGradient(colors: [.black, .black.opacity(0.5), .clear], center: UnitPoint(x: 0.5, y: 0.55),
+                                       startRadius: 100, endRadius: 1000)
+                    }
+            } else if art?.accentColor != nil {
+                RadialGradient(colors: [Color(backdrop.fade).opacity(0.55), .clear], center: UnitPoint(x: 0.5, y: 0.55),
+                               startRadius: 0, endRadius: 800)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
     }
 }
 
@@ -1149,6 +1188,13 @@ extension Award.Column {
 
 #Preview("Award revealed") {
     StageContent(session: StagePreviewData.session(revealing: "yapper"), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Award revealed, winner banner") {
+    StageContent(session: StagePreviewData.session(revealing: "yapper"), serverName: "The Group Chat")
+        .environment(\.stageAvatars, StagePreviewData.bannerAvatars)
+        .environment(\.stageIsSnapshot, true)
         .frame(width: 1920, height: 1080)
 }
 

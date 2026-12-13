@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A person's `!recap` slide, drawn at a fixed 1920×1080 in the stage's style. Left: who they are, the awards they won,
 /// their most-liked message, and their favorite emoji and GIF. Right: their best ranks. Sections with nothing in them
-/// are left out, so a quiet member's slide still looks finished.
+/// are left out, so a quiet member's slide still looks finished. Behind it all: their banner, fading into their profile color.
 struct RecapSlideView: View {
     static let size = StageView.size
     /// Ways to lay out the left column, roomiest first: how many award chips show before "+N more",
@@ -10,6 +10,10 @@ struct RecapSlideView: View {
     private static let leftLayouts: [(chips: Int, quoteLines: Int)] = [(6, 4), (6, 3), (4, 3), (4, 2), (2, 2), (2, 0)]
 
     let recap: PersonalRecap
+    @Environment(\.stageAvatars) private var avatars
+    @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.animatesProfileArt) private var animates
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .top, spacing: 56) {
@@ -26,7 +30,10 @@ struct RecapSlideView: View {
         }
         .padding(64)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(StageBackground())
+        .background {
+            RecapBackdrop(backdrop: ProfileBackdrop(art: avatars.art(userID: recap.userID), animates: animates,
+                                                    isSnapshot: isSnapshot, reduceMotion: reduceMotion))
+        }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
     }
@@ -57,6 +64,40 @@ struct RecapSlideView: View {
     }
 }
 
+/// The banner over the whole slide, aspect-filled, with a light fade into their profile color that starts low,
+/// so the top of the banner shows and the color builds behind the stats. No banner: their color, with the same fade.
+private struct RecapBackdrop: View {
+    let backdrop: ProfileBackdrop
+
+    var body: some View {
+        let fade = Color(backdrop.fade)
+        ProfileBannerView(backdrop: backdrop)
+            .overlay {
+                // A pale profile color with no banner is dimmed so white text on it still reads.
+                if backdrop.still == nil, backdrop.isLight { Color.black.opacity(0.3) }
+            }
+            .overlay {
+                LinearGradient(stops: [.init(color: fade.opacity(0), location: 0.3),
+                                       .init(color: fade.opacity(0.45), location: 0.6),
+                                       .init(color: fade.opacity(0.8), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .overlay {
+                // A soft shade at the very top behind the name, and a little at the bottom for depth.
+                LinearGradient(stops: [.init(color: .black.opacity(0.3), location: 0), .init(color: .clear, location: 0.35),
+                                       .init(color: .clear, location: 0.75), .init(color: .black.opacity(0.25), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+    }
+}
+
+/// The dark glass behind the slide's cards, so they read over any banner.
+private extension View {
+    func recapCard(cornerRadius: CGFloat) -> some View {
+        background(.black.opacity(0.45), in: .rect(cornerRadius: cornerRadius))
+    }
+}
+
 private struct RecapSectionLabel: View {
     let text: String
     init(_ text: String) { self.text = text }
@@ -65,7 +106,8 @@ private struct RecapSectionLabel: View {
         Text(text)
             .font(.system(size: 22, weight: .bold))
             .tracking(2)
-            .foregroundStyle(.white.opacity(0.5))
+            .foregroundStyle(.white.opacity(0.8))
+            .shadow(color: .black.opacity(0.8), radius: 4)
     }
 }
 
@@ -83,11 +125,13 @@ private struct RecapHeader: View {
                     .font(.system(size: 68, weight: .heavy))
                     .lineLimit(2)
                     .minimumScaleFactor(0.55)
+                    .shadow(color: .black.opacity(0.7), radius: 10)
                 Text(twemoji: "in \(recap.serverName)", size: 32)
                     .font(.system(size: 32))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .shadow(color: .black.opacity(0.8), radius: 6)
             }
         }
     }
@@ -115,6 +159,7 @@ private struct RecapAwardChip: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 9)
         .background(.yellow.opacity(0.12), in: .capsule)
+        .background(.black.opacity(0.5), in: .capsule)
         .overlay { Capsule().strokeBorder(.yellow.opacity(0.6), lineWidth: 2) }
     }
 
@@ -137,7 +182,7 @@ private struct RecapMoreChip: View {
             .foregroundStyle(.white.opacity(0.7))
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
-            .background(.white.opacity(0.08), in: .capsule)
+            .background(.black.opacity(0.45), in: .capsule)
     }
 }
 
@@ -166,7 +211,7 @@ private struct RecapQuote: View {
         .padding(.horizontal, 30)
         .padding(.vertical, 22)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.08), in: .rect(cornerRadius: 26))
+        .recapCard(cornerRadius: 26)
         .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.yellow.opacity(0.5), lineWidth: 3) }
     }
 }
@@ -253,7 +298,7 @@ private struct RecapRankCard: View {
                     .minimumScaleFactor(0.6)
                 Text("of \(rank.entrants)")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(.white.opacity(0.6))
             }
             .frame(width: big ? 120 : 100)
             VStack(alignment: .leading, spacing: 6) {
@@ -271,7 +316,8 @@ private struct RecapRankCard: View {
         }
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-        .background(.white.opacity(rank.rank <= 3 ? 0.1 : 0.06), in: .rect(cornerRadius: 20))
+        .background(.white.opacity(rank.rank <= 3 ? 0.06 : 0.02), in: .rect(cornerRadius: 20))
+        .recapCard(cornerRadius: 20)
         .overlay {
             if rank.rank <= 3 {
                 RoundedRectangle(cornerRadius: 20).strokeBorder(Self.color(for: rank.rank).opacity(0.5), lineWidth: 2)
@@ -336,5 +382,31 @@ enum RecapPreviewData {
 
 #Preview("Recap slide, quiet member") {
     RecapSlideView(recap: RecapPreviewData.quiet)
+        .frame(width: 1920, height: 1080)
+}
+
+extension RecapPreviewData {
+    /// The full sample recap as someone in `StagePreviewData.bannerAvatars`.
+    static func full(as userID: String, name: String) -> PersonalRecap {
+        var recap = full
+        recap.userID = userID
+        recap.name = name
+        return recap
+    }
+}
+
+#Preview("Recap slide, banner") {
+    RecapSlideView(recap: RecapPreviewData.full(as: "alice", name: "Alice"))
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .environment(\.stageAvatars, StagePreviewData.bannerAvatars)
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Recap slide, pale color, no banner") {
+    RecapSlideView(recap: RecapPreviewData.full(as: "bob", name: "Bob"))
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .environment(\.stageAvatars, StagePreviewData.bannerAvatars)
+        .environment(\.stageIsSnapshot, true)
         .frame(width: 1920, height: 1080)
 }

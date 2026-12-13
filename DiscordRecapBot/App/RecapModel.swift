@@ -670,9 +670,14 @@ final class RecapModel {
         return SlidePoster(render: { [weak self] post in
             guard let self else { return nil }
             let archive = results[guildID]?.archive
+            let avatars = avatars(guildID: guildID)
+            // A lone winner's banner goes behind their reveal; the live stage has usually fetched it already.
+            if let tile = post.session.currentTile, let winnerID = ProfileBackdrop.soloWinnerID(tile.winners),
+               let banner = avatars.art(userID: winnerID)?.banner() {
+                _ = await AvatarCache.standard.imageData(for: banner)
+            }
             return await SlideRenderer.png(of: post.session, serverName: archive?.guildName ?? "Server",
-                                           avatars: avatars(guildID: guildID),
-                                           gifs: gifCache())
+                                           avatars: avatars, gifs: gifCache())
         }, upload: { channelID, png, filename, content in
             try await client.postImage(channelID: channelID, png: png, filename: filename, content: content)
         })
@@ -885,11 +890,11 @@ final class RecapModel {
         responder.start()
     }
 
-    /// Draws a recap slide, fetching the person's avatar and favorite GIF first so they're in the picture.
+    /// Draws a recap slide, fetching the person's avatar, banner, frame, and favorite GIF first so they're in the picture.
     private func recapPNG(_ recap: PersonalRecap, guildID: String) async -> Data? {
         let avatars = avatars(guildID: guildID)
         if let user = avatars.users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
-        if let frame = avatars.art(userID: recap.userID)?.decoration() { _ = await AvatarCache.standard.imageData(for: frame) }
+        for image in avatars.art(userID: recap.userID)?.stillDownloads ?? [] { _ = await AvatarCache.standard.imageData(for: image) }
         let gifs = gifCache()
         if let gif = recap.favorites.gif { await gifs.prefetch([gif]) }
         return await SlideRenderer.png(of: recap, avatars: avatars, gifs: gifs)

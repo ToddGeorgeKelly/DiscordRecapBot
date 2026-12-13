@@ -25,12 +25,7 @@ struct RecapsView: View {
     private func memberList(_ members: [ArchivedUser]) -> some View {
         HStack(spacing: 0) {
             List(members, id: \.id, selection: $selectedID) { user in
-                HStack(spacing: 10) {
-                    AvatarCircle(userID: user.id, name: user.displayName, colorID: user.id, size: 28)
-                    Text(twemoji: user.displayName)
-                        .lineLimit(1)
-                }
-                .padding(.vertical, 2)
+                RecapMemberRow(user: user)
             }
             .frame(width: 240)
             Divider()
@@ -66,6 +61,35 @@ struct RecapsView: View {
             ContentUnavailableView("Pick someone", systemImage: "person.crop.rectangle",
                                    description: Text("Choose a member on the left to see their recap slide."))
         }
+    }
+}
+
+/// A member as a small Discord profile card: their banner (or profile color) as a strip, with their framed avatar
+/// overlapping its lower edge and their name beside it.
+struct RecapMemberRow: View {
+    let user: ArchivedUser
+    @Environment(\.stageAvatars) private var avatars
+
+    static let bannerHeight: CGFloat = 46
+    static let avatarSize: CGFloat = 34
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ProfileBannerView(backdrop: ProfileBackdrop(art: avatars.art(userID: user.id)))
+                .frame(height: Self.bannerHeight)
+                .clipShape(.rect(cornerRadius: 6))
+            HStack(alignment: .bottom, spacing: 8) {
+                AvatarCircle(userID: user.id, name: user.displayName, colorID: user.id, size: Self.avatarSize)
+                    .background(.background, in: .circle.inset(by: -3))
+                    .padding(.top, -Self.avatarSize / 2)
+                Text(twemoji: user.displayName)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+                    .padding(.bottom, 2)
+            }
+            .padding(.leading, 10)
+        }
+        .padding(.vertical, 4)
     }
 }
 
@@ -193,4 +217,14 @@ extension RecapResponder.LogEntry.Outcome {
                 ],
                 onRelease: { _ in }, onChannel: { _ in }))
         .frame(width: 1100, height: 760)
+}
+
+#Preview("Recaps rows") {
+    let avatars = StagePreviewData.bannerAvatars
+    List(["alice", "bob", "carl"], id: \.self) { id in
+        if let user = avatars.users[id] { RecapMemberRow(user: user) }
+    }
+    .frame(width: 240, height: 300)
+    .environment(\.stageAvatars, avatars)
+    .environment(\.stageIsSnapshot, true)
 }

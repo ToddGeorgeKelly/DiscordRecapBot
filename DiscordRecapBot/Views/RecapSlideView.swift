@@ -1,0 +1,340 @@
+import SwiftUI
+
+/// A person's `!recap` slide, drawn at a fixed 1920×1080 in the stage's style. Left: who they are, the awards they won,
+/// their most-liked message, and their favorite emoji and GIF. Right: their best ranks. Sections with nothing in them
+/// are left out, so a quiet member's slide still looks finished.
+struct RecapSlideView: View {
+    static let size = StageView.size
+    /// Ways to lay out the left column, roomiest first: how many award chips show before "+N more",
+    /// and how many lines the quote gets (0 drops it). The first that fits is used.
+    private static let leftLayouts: [(chips: Int, quoteLines: Int)] = [(6, 4), (6, 3), (4, 3), (4, 2), (2, 2), (2, 0)]
+
+    let recap: PersonalRecap
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 56) {
+            ViewThatFits(in: .vertical) {
+                ForEach(Self.leftLayouts.indices, id: \.self) { index in
+                    let layout = Self.leftLayouts[index]
+                    leftColumn(chips: layout.chips, quoteLines: layout.quoteLines)
+                        .frame(width: 760, alignment: .leading)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            RecapRanks(ranks: recap.ranks)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .padding(64)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(StageBackground())
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func leftColumn(chips: Int, quoteLines: Int) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            RecapHeader(recap: recap)
+            if !recap.awards.isEmpty {
+                VStack(alignment: .leading, spacing: 16) {
+                    RecapSectionLabel("AWARDS WON")
+                    FlowLayout(spacing: 14, centered: false) {
+                        ForEach(recap.awards.prefix(chips)) { RecapAwardChip(award: $0) }
+                        if recap.awards.count > chips {
+                            RecapMoreChip(count: recap.awards.count - chips)
+                        }
+                    }
+                }
+            }
+            if let message = recap.likedMessage, quoteLines > 0 {
+                VStack(alignment: .leading, spacing: 16) {
+                    RecapSectionLabel("MOST-LIKED MESSAGE")
+                    RecapQuote(message: message, countLabel: recap.likeCountLabel, lineLimit: quoteLines)
+                }
+            }
+            Spacer(minLength: 0)
+            RecapFavorites(favorites: recap.favorites)
+        }
+    }
+}
+
+private struct RecapSectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 22, weight: .bold))
+            .tracking(2)
+            .foregroundStyle(.white.opacity(0.5))
+    }
+}
+
+/// Avatar, "<Name>'s 2026", and "in <server>".
+private struct RecapHeader: View {
+    let recap: PersonalRecap
+
+    var body: some View {
+        HStack(spacing: 28) {
+            AvatarCircle(userID: recap.userID, name: recap.name, colorID: recap.userID, size: 130)
+                .overlay { Circle().strokeBorder(.yellow, lineWidth: 6) }
+                .shadow(color: .yellow.opacity(0.4), radius: 20)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(twemoji: "\(recap.name)'s 2026", size: 68)
+                    .font(.system(size: 68, weight: .heavy))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.55)
+                Text(twemoji: "in \(recap.serverName)", size: 32)
+                    .font(.system(size: 32))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+    }
+}
+
+private struct RecapAwardChip: View {
+    let award: PersonalRecap.WonAward
+
+    var body: some View {
+        HStack(spacing: 12) {
+            EmojiImage(award.emoji, size: 30)
+            Text(twemoji: award.name, size: 26)
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(.yellow)
+                .lineLimit(1)
+            if let shared {
+                Text(twemoji: shared, size: 20)
+                    .font(.system(size: 20))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: 700, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 9)
+        .background(.yellow.opacity(0.12), in: .capsule)
+        .overlay { Capsule().strokeBorder(.yellow.opacity(0.6), lineWidth: 2) }
+    }
+
+    /// "with Bob", or "with 3 others" for a big tie.
+    private var shared: String? {
+        switch award.sharedWith.count {
+        case 0: nil
+        case 1: "with \(award.sharedWith[0])"
+        default: "with \(award.sharedWith.count) others"
+        }
+    }
+}
+
+private struct RecapMoreChip: View {
+    let count: Int
+
+    var body: some View {
+        Text("+\(count) more")
+            .font(.system(size: 24, weight: .bold))
+            .foregroundStyle(.white.opacity(0.7))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(.white.opacity(0.08), in: .capsule)
+    }
+}
+
+/// The most-liked message in a quote card, with its top reaction and count.
+private struct RecapQuote: View {
+    let message: LikedMessage
+    let countLabel: String
+    let lineLimit: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(twemoji: "“\(message.quote)”", size: 30)
+                .font(.system(size: 30, weight: .semibold))
+                .lineLimit(lineLimit)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                if let top = message.topReaction {
+                    EmojiImage(top, size: 36)
+                }
+                Text(countLabel)
+                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.yellow)
+            }
+        }
+        .padding(.horizontal, 30)
+        .padding(.vertical, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.08), in: .rect(cornerRadius: 26))
+        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.yellow.opacity(0.5), lineWidth: 3) }
+    }
+}
+
+/// Top emoji and top GIF, side by side. Draws nothing when there's neither.
+private struct RecapFavorites: View {
+    let favorites: PersonalRecap.Favorites
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 40) {
+            if let emoji = favorites.emoji {
+                VStack(spacing: 10) {
+                    RecapSectionLabel("TOP EMOJI")
+                    EmojiImage(emoji, size: 100)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .frame(width: 200, height: 135)
+                    Text(times(favorites.emojiCount))
+                        .font(.system(size: 24))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            if let gif = favorites.gif {
+                VStack(spacing: 10) {
+                    RecapSectionLabel("TOP GIF")
+                    StageGIF(ref: gif, width: 240, height: 135)
+                        .clipShape(.rect(cornerRadius: 16))
+                        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.yellow, lineWidth: 4) }
+                    Text("\(gif.label) · \(times(favorites.gifCount))")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 400)
+                }
+            }
+        }
+    }
+
+    private func times(_ count: Int) -> String {
+        "\(count.formatted()) \(count == 1 ? "time" : "times")"
+    }
+}
+
+/// BEST RANKS: up to 12 cards in two columns. Fewer ranks get taller cards so the column stays full.
+private struct RecapRanks: View {
+    let ranks: [PersonalRecap.Rank]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if !ranks.isEmpty {
+                RecapSectionLabel("BEST RANKS")
+                let rows = (ranks.count + 1) / 2
+                let height: CGFloat = rows >= 6 ? 132 : rows >= 4 ? 180 : 200
+                Grid(horizontalSpacing: 18, verticalSpacing: 18) {
+                    ForEach(0..<rows, id: \.self) { row in
+                        GridRow {
+                            RecapRankCard(rank: ranks[row * 2], height: height)
+                            if row * 2 + 1 < ranks.count {
+                                RecapRankCard(rank: ranks[row * 2 + 1], height: height)
+                            } else {
+                                Color.clear.frame(height: height)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct RecapRankCard: View {
+    let rank: PersonalRecap.Rank
+    let height: CGFloat
+
+    var body: some View {
+        let big = height > 150
+        HStack(spacing: 18) {
+            VStack(spacing: 2) {
+                Text("\(rank.rank)\(MostsCard.ordinalSuffix(rank.rank))")
+                    .font(.system(size: big ? 56 : 44, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Self.color(for: rank.rank))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text("of \(rank.entrants)")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .frame(width: big ? 120 : 100)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(twemoji: "\(rank.emoji) \(rank.title)", size: big ? 30 : 26)
+                    .font(.system(size: big ? 30 : 26, weight: .semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                Text(rank.value)
+                    .font(.system(size: big ? 26 : 22))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
+        .background(.white.opacity(rank.rank <= 3 ? 0.1 : 0.06), in: .rect(cornerRadius: 20))
+        .overlay {
+            if rank.rank <= 3 {
+                RoundedRectangle(cornerRadius: 20).strokeBorder(Self.color(for: rank.rank).opacity(0.5), lineWidth: 2)
+            }
+        }
+    }
+
+    /// Gold, silver, and bronze for the podium.
+    static func color(for rank: Int) -> Color {
+        switch rank {
+        case 1: .yellow
+        case 2: Color(white: 0.82)
+        case 3: .orange
+        default: .white.opacity(0.7)
+        }
+    }
+}
+
+/// Sample recaps for previews.
+enum RecapPreviewData {
+    static let full: PersonalRecap = {
+        var recap = PersonalRecap(userID: "max", name: "Maximilian Fairweather-Montgomery", serverName: "The Group Chat")
+        recap.awards = [
+            .init(id: "yapper", emoji: "🗣️", name: "Certified Yapper"),
+            .init(id: "night_owl", emoji: "🦉", name: "Night Owl", sharedWith: ["Bob"]),
+            .init(id: "duo", emoji: "💞", name: "Server Couple of the Year", sharedWith: ["Alice"]),
+        ]
+        let ranks: [(String, String, Int, Int, String)] = [
+            ("🗣️", "Messages sent", 1, 42, "18,402"),
+            ("🦉", "Night owl", 1, 37, "3,911"),
+            ("⭐", "Reactions received", 2, 40, "6,207"),
+            ("💌", "Got @'d", 2, 41, "1,140"),
+            ("📼", "GIFs posted", 3, 30, "812"),
+            ("🔥", "Longest daily streak", 4, 42, "96 days"),
+            ("📜", "Average message length", 7, 28, "84.2 characters"),
+        ]
+        recap.ranks = ranks.map { .init(boardID: $0.1, emoji: $0.0, title: $0.1, rank: $0.2, entrants: $0.3, value: $0.4) }
+        recap.likedMessage = LikedMessage(
+            id: "2", channelID: "general", authorID: "max", authorName: recap.name, timestamp: .now,
+            quote: "I just want to say I love this server and every single one of you, even @Bob who keeps stealing my fries at lunch. Happy new year everyone, here's to another twelve months of chaos, memes, and the worst puns known to humankind 🎉",
+            likes: 73, topReaction: "❤️")
+        recap.likeCountLabel = "73 reactions"
+        recap.favorites = .init(emoji: "😭", emojiCount: 2114, gif: StagePreviewData.catGIF, gifCount: 41)
+        return recap
+    }()
+
+    /// Someone quiet: no awards, no liked message, a couple of ranks.
+    static let quiet: PersonalRecap = {
+        var recap = PersonalRecap(userID: "dana", name: "Dana", serverName: "The Group Chat")
+        recap.ranks = [.init(boardID: "pins", emoji: "📌", title: "Messages pinned", rank: 3, entrants: 12, value: "2"),
+                       .init(boardID: "words", emoji: "📝", title: "Words typed", rank: 18, entrants: 40, value: "1,204")]
+        recap.favorites = .init(emoji: "👍", emojiCount: 12)
+        return recap
+    }()
+}
+
+#Preview("Recap slide") {
+    RecapSlideView(recap: RecapPreviewData.full)
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Recap slide, quiet member") {
+    RecapSlideView(recap: RecapPreviewData.quiet)
+        .frame(width: 1920, height: 1080)
+}

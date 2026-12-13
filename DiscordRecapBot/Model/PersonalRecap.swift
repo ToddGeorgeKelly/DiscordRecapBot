@@ -1,0 +1,230 @@
+import Foundation
+
+/// One person's `!recap` slide: the awards they won, their best ranks, their most-liked message, and their favorite
+/// emoji and GIF. Pure data; `RecapSlideView` draws it.
+///
+/// The rules:
+/// - Ranks come from per-person boards only (every row is one person, keyed by their ID). Pair boards, server-wide
+///   boards, single-message boards, After Hours, and the "10+ club" copy of Messages sent are left out, as are boards
+///   whose every award the host hid.
+/// - A rank counts only people above zero, and equal values share a rank (two people tied at the top are both 1st).
+/// - The best `rankLimit` ranks are kept: lowest rank first, then the board with more people on it (1st of 30 beats
+///   1st of 3), then the board's order in the results.
+/// - Awards are the true winners (no per-person limit) of the shown awards, ties and pairs included, in grid order.
+/// - Favorites skip NSFW channels and bots, so the slide is safe to post anywhere.
+nonisolated struct PersonalRecap: Hashable, Sendable {
+    /// How many ranks the slide has room for.
+    static let rankLimit = 12
+
+    struct Rank: Identifiable, Hashable, Sendable {
+        var boardID: String
+        var emoji: String
+        var title: String
+        /// 1 for the top; people tied on a value share a rank.
+        var rank: Int
+        /// People on the board above zero.
+        var entrants: Int
+        /// The person's value with its unit, e.g. "18,402" or "96 days".
+        var value: String
+        var id: String { boardID }
+    }
+
+    struct WonAward: Identifiable, Hashable, Sendable {
+        var id: String
+        var emoji: String
+        var name: String
+        /// Whoever they share it with: people tied with them, or their pair partner.
+        var sharedWith: [String] = []
+    }
+
+    /// A person's most-used emoji and most-posted GIF.
+    struct Favorites: Hashable, Sendable {
+        /// The emoji as people see it: "😭", or ":pog:" for a custom emoji.
+        var emoji: String?
+        /// Messages it was typed in plus reactions they added with it.
+        var emojiCount = 0
+        var gif: GIFRef?
+        var gifCount = 0
+    }
+
+    var userID: String
+    var name: String
+    var serverName: String
+    var awards: [WonAward] = []
+    var ranks: [Rank] = []
+    var likedMessage: LikedMessage?
+    /// The liked message's count with the like rule's unit, e.g. "42 reactions". Empty without a message.
+    var likeCountLabel = ""
+    var favorites = Favorites()
+
+    /// Whether there's anything at all to put on the slide.
+    var hasContent: Bool {
+        !awards.isEmpty || !ranks.isEmpty || likedMessage != nil || favorites.emoji != nil || favorites.gif != nil
+    }
+
+    // MARK: Ranks
+
+    /// Boards that never rank: a duplicate of Messages sent, and boards of single messages.
+    private static let skippedBoardIDs: Set<String> = ["messagesTenPlus", "longestMessages", "mostReactedMessages", MostLiked.boardID]
+    private static let skippedCategories: Set<Leaderboard.Category> = [.pairs, .server, .mosts, .afterHours]
+
+    /// Emoji for boards no award uses.
+    private static let boardEmoji: [String: String] = [
+        "words": "📝", "activeDays": "📅", "attachments": "📎", "repliesSent": "↩️", "longestMessage": "📏",
+        "stickers": "🏷️", "exclamations": "❗", "oneWord": "☝️", "averageWords": "📖", "reactionsGiven": "🫡",
+        "selfReacts": "🤳",
+    ]
+
+    /// The person's best ranks, best first. `awards` supply each board's emoji (and a custom award's name);
+    /// boards in `hiddenBoardIDs` are skipped.
+    static func bestRanks(for userID: String, boards: [Leaderboard], awards: [Award], hiddenBoardIDs: Set<String> = [],
+                          limit: Int = rankLimit) -> [Rank] {
+        let ranks = boards.enumerated().compactMap { index, board -> (rank: Rank, order: Int)? in
+            guard !skippedCategories.contains(board.category), !skippedBoardIDs.contains(board.id),
+                  !hiddenBoardIDs.contains(board.id),
+                  board.entries.allSatisfy({ $0.people == [$0.id] }),
+                  let mine = board.entries.first(where: { $0.id == userID }), mine.value > 0 else { return nil }
+            let award = awards.first { $0.boardID == board.id }
+            let rank = Rank(boardID: board.id, emoji: award?.emoji ?? boardEmoji[board.id] ?? "📊",
+                            title: award.map { $0.isCustom ? $0.name : board.title } ?? board.title,
+                            rank: 1 + board.entries.count { $0.value > mine.value },
+                            entrants: board.entries.count { $0.value > 0 },
+                            value: valueText(mine, boardID: board.id))
+            return (rank, index)
+        }
+        return ranks
+            .sorted { ($0.rank.rank, -$0.rank.entrants, $0.order) < ($1.rank.rank, -$1.rank.entrants, $1.order) }
+            .prefix(limit)
+            .map(\.rank)
+    }
+
+    /// Boards every one of whose awards the host chose to hide. A board shared with a shown award stays.
+    static func hiddenBoardIDs(awards: [Award], settings: AwardSettings) -> Set<String> {
+        let byBoard = Dictionary(grouping: awards, by: \.boardID)
+        return Set(byBoard.filter { _, awards in awards.allSatisfy { settings.overrides[$0.id] == .hide } }.keys)
+    }
+
+    /// A board value with its unit.
+    static func valueText(_ entry: Leaderboard.Entry, boardID: String) -> String {
+        let number = AwardShow.format(entry.value)
+        func plural(_ one: String, _ many: String) -> String { "\(number) \(entry.value == 1 ? one : many)" }
+        switch boardID {
+        case "streak", "activeDays": return plural("day", "days")
+        case "editRate": return "\(number)%"
+        case "averageLength", "longestMessage": return plural("character", "characters")
+        case "averageWords": return plural("word", "words")
+        case "reactionsPerMessage": return "\(number) per message"
+        case "channelsPosted": return plural("channel", "channels")
+        case "trendsetters", "emojiTrendsetters": return "copied by \(number)"
+        case "bestDay": return entry.detail.map { "\(number) on \($0)" } ?? number
+        default: return number
+        }
+    }
+
+    // MARK: Awards
+
+    /// The awards this person won, in grid order. `awards` should be the shown ones; `boards` have hidden people taken out.
+    /// `names` turns a partner's or co-winner's ID into their name.
+    static func awardsWon(by userID: String, awards: [Award], boards: [Leaderboard], names: [String: String]) -> [WonAward] {
+        let ordered = Award.Column.allCases.flatMap { $0.awards(from: awards) }
+        let contests = ordered.compactMap { award -> AwardCap.Contest? in
+            guard let board = boards.first(where: { $0.id == award.boardID }) else { return nil }
+            return AwardCap.Contest(awardID: award.id, pick: award.pick, entries: board.entries)
+        }
+        let winners = AwardCap.apply(to: contests, limit: nil).winners
+        return ordered.compactMap { award in
+            guard let entries = winners[award.id], entries.contains(where: { $0.people.contains(userID) }) else { return nil }
+            let others = entries.flatMap { entry in
+                entry.people.isEmpty ? [entry.id] : entry.people
+            }.filter { $0 != userID }
+            return WonAward(id: award.id, emoji: award.emoji, name: award.name,
+                            sharedWith: others.map { id in names[id] ?? entries.first { $0.id == id }?.label ?? id })
+        }
+    }
+
+    // MARK: Most-liked message
+
+    /// The person's most-liked message, or nil when they're hidden or none of theirs got a like.
+    static func likedMessage(by userID: String, in mostLiked: MostLiked, hidden: Set<String>) -> LikedMessage? {
+        hidden.contains(userID) ? nil : mostLiked.mostLikedMessage(by: userID)
+    }
+
+    // MARK: Favorites
+
+    /// Everyone's favorite emoji and GIF, by user ID, from messages outside `excludedChannels`. Bots are left out.
+    /// Emoji: each message it's typed in, plus each reaction they added with it (when the scan read reactors).
+    /// Ties go to the emoji's key. GIF: most posts, then the one they posted first, then by key.
+    static func favorites(in archive: ServerArchive, excludingChannels excluded: Set<String>) -> [String: Favorites] {
+        func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
+        var emoji: [String: [String: (label: String, count: Int)]] = [:]
+        var gifs: [String: [String: (gif: ServerMosts.FoundGIF, count: Int, first: Date, sources: [GIFSource])]] = [:]
+
+        for message in archive.messages where !excluded.contains(message.channelID) {
+            for reaction in message.reactions {
+                guard let reactors = reaction.userIDs else { continue }
+                let (key, _, label) = ServerMosts.emojiKey(forReaction: reaction)
+                for reactor in Set(reactors) where isHuman(reactor) {
+                    emoji[reactor, default: [:]][key, default: (label, 0)].count += 1
+                }
+            }
+            let author = message.authorID
+            guard isHuman(author) else { continue }
+            for (key, _, label) in ServerMosts.typedEmoji(in: message.content) {
+                emoji[author, default: [:]][key, default: (label, 0)].count += 1
+            }
+            for gif in ServerMosts.gifs(in: message) {
+                var tally = gifs[author, default: [:]][gif.key] ?? (gif, 0, message.timestamp, [])
+                tally.count += 1
+                if tally.sources.count < 3 { tally.sources.append(GIFSource(channelID: message.channelID, messageID: message.id)) }
+                if message.timestamp < tally.first { tally.first = message.timestamp }
+                if tally.gif.isGeneric && !gif.isGeneric { tally.gif.label = gif.label; tally.gif.isGeneric = false }
+                if tally.gif.link == nil { tally.gif.link = gif.link }
+                gifs[author, default: [:]][gif.key] = tally
+            }
+        }
+
+        var favorites: [String: Favorites] = [:]
+        for (person, counts) in emoji {
+            guard let best = counts.min(by: { ($1.value.count, $0.key) < ($0.value.count, $1.key) }) else { continue }
+            favorites[person, default: Favorites()].emoji = best.value.label
+            favorites[person, default: Favorites()].emojiCount = best.value.count
+        }
+        for (person, counts) in gifs {
+            guard let best = counts.min(by: { ($1.value.count, $0.value.first, $0.key) < ($0.value.count, $1.value.first, $1.key) })
+            else { continue }
+            let tally = best.value
+            favorites[person, default: Favorites()].gif = GIFRef(key: best.key, label: tally.gif.label, link: tally.gif.link,
+                                                                 sources: tally.sources)
+            favorites[person, default: Favorites()].gifCount = tally.count
+        }
+        return favorites
+    }
+}
+
+// MARK: A server's recaps
+
+nonisolated extension ServerResults {
+    /// This person's recap, or nil for a bot, someone hidden from the results, or someone with nothing to show.
+    func recap(for userID: String) -> PersonalRecap? {
+        guard let user = archive.users[userID], !user.isBot, !hidden.contains(userID) else { return nil }
+        let awards = shownAwards(self.awards)
+        var recap = PersonalRecap(userID: userID, name: user.displayName, serverName: archive.guildName)
+        recap.awards = PersonalRecap.awardsWon(by: userID, awards: awards, boards: boards,
+                                               names: archive.users.mapValues(\.displayName))
+        recap.ranks = PersonalRecap.bestRanks(for: userID, boards: boards, awards: self.awards,
+                                              hiddenBoardIDs: PersonalRecap.hiddenBoardIDs(awards: self.awards, settings: awardSettings))
+        if let liked = PersonalRecap.likedMessage(by: userID, in: mostLiked, hidden: hidden) {
+            recap.likedMessage = liked
+            recap.likeCountLabel = mostLiked.rule.countLabel(liked.likes)
+        }
+        recap.favorites = recapFavorites[userID] ?? PersonalRecap.Favorites()
+        return recap.hasContent ? recap : nil
+    }
+
+    /// Everyone who gets a recap, sorted by name.
+    var recapMembers: [ArchivedUser] {
+        archive.users.values
+            .filter { recap(for: $0.id) != nil }
+            .sorted { ($0.displayName.localizedLowercase, $0.id) < ($1.displayName.localizedLowercase, $1.id) }
+    }
+}

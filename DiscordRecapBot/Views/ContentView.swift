@@ -20,7 +20,7 @@ struct ContentView: View {
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .omitted, .manageAwards, .customAwards, .awardShow, .nsfwChannels, .serverMosts, .gameRoles, .likes, .haikus, nil: nil
+        case .omitted, .manageAwards, .customAwards, .awardShow, .nsfwChannels, .serverMosts, .gameRoles, .likes, .recaps, .haikus, nil: nil
         }
     }
 
@@ -97,6 +97,10 @@ struct ContentView: View {
                       preview: results.mostLiked.top(3, hiding: results.hidden)) {
                 model.setLikeRule($0, guildID: guildID)
             }
+        } else if selection?.page == .recaps, let results, let guildID = selection?.guildID {
+            RecapsView(results: results)
+                .environment(\.stageGIFs, model.gifCache())
+                .id(guildID)
         } else if selection?.page == .haikus, let results {
             HaikuListView(haikus: results.haikus)
         } else if let board = selectedBoard {

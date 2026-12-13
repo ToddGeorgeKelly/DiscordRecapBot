@@ -880,9 +880,10 @@ struct AvatarStack: View {
     }
 }
 
-/// Lays its children out in rows, left to right, wrapping when a row is full; each row is centered.
-private struct FlowLayout: Layout {
+/// Lays its children out in rows, left to right, wrapping when a row is full; each row is centered unless `centered` is off.
+struct FlowLayout: Layout {
     var spacing: CGFloat
+    var centered = true
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = rows(for: subviews, width: proposal.width ?? .infinity)
@@ -894,7 +895,7 @@ private struct FlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in rows(for: subviews, width: bounds.width) {
-            var x = bounds.midX - row.width / 2
+            var x = centered ? bounds.midX - row.width / 2 : bounds.minX
             for index in row.indices {
                 let size = subviews[index].sizeThatFits(.unspecified)
                 subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: .unspecified)
@@ -1049,7 +1050,7 @@ private struct StageScoreboard: View {
     }
 }
 
-private struct StageBackground: View {
+struct StageBackground: View {
     var body: some View {
         LinearGradient(colors: [Color(red: 0.06, green: 0.04, blue: 0.14), .black], startPoint: .top, endPoint: .bottom)
             .overlay {

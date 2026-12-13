@@ -281,7 +281,7 @@ nonisolated extension ServerMosts {
     }
 
     /// One GIF in a message. `key` matches the same GIF however it was posted.
-    fileprivate struct FoundGIF {
+    struct FoundGIF {
         var key: String
         var label: String
         /// The label is a stand-in like "Tenor GIF", not the GIF's own name.
@@ -299,7 +299,7 @@ nonisolated extension ServerMosts {
     /// Each emoji in a message once, as (tally key, entry ID, label). Custom emoji are keyed by their ID,
     /// so a renamed emoji still counts as one; their entry ID is `name:id`, like a reaction's `emojiKey`.
     /// Unicode emoji are keyed by their Twemoji name, so ❤ and ❤️ are the same emoji.
-    fileprivate static func typedEmoji(in content: String) -> [(key: String, id: String, label: String)] {
+    static func typedEmoji(in content: String) -> [(key: String, id: String, label: String)] {
         var found: [(key: String, id: String, label: String)] = []
         var seen = Set<String>()
         var text = content
@@ -318,7 +318,7 @@ nonisolated extension ServerMosts {
         return found
     }
 
-    fileprivate static func emojiKey(forReaction reaction: ArchivedReaction) -> (key: String, id: String, label: String) {
+    static func emojiKey(forReaction reaction: ArchivedReaction) -> (key: String, id: String, label: String) {
         if let separator = reaction.emojiKey.lastIndex(of: ":") {
             let name = reaction.emojiKey[..<separator]
             let id = reaction.emojiKey[reaction.emojiKey.index(after: separator)...]
@@ -400,7 +400,7 @@ nonisolated extension ServerMosts {
     private static let genericGIFName = /(image|unknown|giphy|tenor|gif|untitled|download|ezgif.*|[\d_-]+)\d*/
 
     /// Each distinct GIF in a message: Tenor and Giphy links and previews, links to .gif files, and uploaded .gif files.
-    fileprivate static func gifs(in message: ArchivedMessage) -> [FoundGIF] {
+    static func gifs(in message: ArchivedMessage) -> [FoundGIF] {
         var found: [FoundGIF] = []
         func add(_ gif: FoundGIF?) {
             if let gif, !found.contains(where: { $0.key == gif.key }) { found.append(gif) }

@@ -12,6 +12,7 @@ struct SidebarItem: Hashable {
         case serverMosts
         case gameRoles
         case likes
+        case recaps
         case award(Award.ID)
         case haikus
         case board(Leaderboard.ID)
@@ -122,6 +123,8 @@ struct SidebarView: View {
             .tag(SidebarItem(guildID: guildID, page: .gameRoles))
         Label("Likes: \(results.likeRule.mode.title)", systemImage: "heart")
             .tag(SidebarItem(guildID: guildID, page: .likes))
+        Label("Recaps", systemImage: "person.crop.rectangle.stack")
+            .tag(SidebarItem(guildID: guildID, page: .recaps))
         group("Awards", guildID: guildID, openByDefault: true) {
             awardRows(results.shownAwards(results.awards), boards: results.boards, guildID: guildID)
         }

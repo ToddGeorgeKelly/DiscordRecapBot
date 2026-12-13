@@ -42,6 +42,8 @@ nonisolated struct ServerResults: Sendable {
     private(set) var mostLiked = MostLiked()
     /// Certified Banger's board before omitting people.
     private var allMostLikedBoard: Leaderboard?
+    /// Everyone's favorite emoji and GIF for their `!recap` slide, NSFW channels left out.
+    private(set) var recapFavorites: [String: PersonalRecap.Favorites] = [:]
 
     /// Built-in awards as renamed, then custom awards.
     var awards: [Award] { customAwards.mainAwards }
@@ -143,6 +145,7 @@ nonisolated struct ServerResults: Sendable {
     mutating func setNSFWChannels(_ override: Set<String>?) {
         nsfwOverride = override
         recountLikes()
+        recapFavorites = PersonalRecap.favorites(in: archive, excludingChannels: nsfwChannelIDs)
         allAfterHoursBoards = RecapStats.afterHoursBoards(for: archive, nsfwChannels: nsfwChannelIDs, timeZone: .current)
         setOmitted(omitted)
     }

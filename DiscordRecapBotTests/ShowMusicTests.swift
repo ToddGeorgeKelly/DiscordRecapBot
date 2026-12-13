@@ -47,14 +47,15 @@ struct ShowMusicTests {
         #expect(ShowMusic.section(for: session, standingBy: false) == .reveal)
     }
 
-    @Test func theFinaleKeepsTheGridSong() {
+    @Test func theFinalePlaysItsOwnSongThroughTheHaikusAndTheScoreboard() {
         var session = sessions.votedSession(haikus: [sessions.haiku("h1")])
         session.toggleHaiku("h1")
         session.startFinale()
-        #expect(ShowMusic.section(for: session, standingBy: false) == .grid)
+        #expect(session.screen == .haiku(0))
+        #expect(ShowMusic.section(for: session, standingBy: false) == .finale)
         session.advance()
         #expect(session.screen == .scoreboard)
-        #expect(ShowMusic.section(for: session, standingBy: false) == .grid)
+        #expect(ShowMusic.section(for: session, standingBy: false) == .finale)
     }
 
     @Test func standingByOverridesWhateverIsOnStage() {
@@ -84,6 +85,6 @@ struct ShowMusicTests {
     }
 
     @Test func everySectionHasAHostFacingTitle() {
-        #expect(ShowMusic.Section.allCases.map(\.title) == ["Selection board", "Voting", "Award reveal", "Stand by"])
+        #expect(ShowMusic.Section.allCases.map(\.title) == ["Selection board", "Voting", "Award reveal", "Finale", "Stand by"])
     }
 }

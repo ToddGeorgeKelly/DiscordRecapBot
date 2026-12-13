@@ -75,10 +75,11 @@ extension ShowMusic.Section {
     /// When this part's song plays, for the host page.
     var hint: String {
         switch self {
-        case .grid: "The grid, an award before its voting opens, and the finale"
+        case .grid: "The grid, and an award before its voting opens"
         case .voting: "While voting is open on an award"
         case .reveal: "From the drumroll through the winner and full chart; starts from the top each time"
         case .standBy: "While Please stand by is up"
+        case .finale: "The haikus and the prediction scoreboard at the end"
         }
     }
 }
@@ -88,6 +89,7 @@ extension ShowMusic.Section {
     var settings = MusicSettings()
     settings.tracks[.grid] = .init(fileName: "grid.mp3", title: "Lobby Groove (Instrumental)")
     settings.tracks[.reveal] = .init(fileName: "reveal.mp3", title: "Big Fanfare")
+    settings.tracks[.finale] = .init(fileName: "finale.mp3", title: "Curtain Call")
     settings.setVolume(0.6, for: .grid)
     try? library.save(settings)
     return Form {

@@ -91,4 +91,31 @@ struct MusicLibraryTests {
         #expect(settings.volume(for: .grid) == 1)
         #expect(settings.volume(for: .voting) == 0)
     }
+
+    @Test func theFinaleSongAndVolumeAreSavedAndReadBack() throws {
+        var settings = library.load()
+        try library.importSong(from: try song("Curtain Call.mp3"), for: .finale, into: &settings)
+        settings.setVolume(0.4, for: .finale)
+        try library.save(settings)
+
+        let loaded = library.load()
+        #expect(loaded.tracks[.finale]?.title == "Curtain Call")
+        #expect(loaded.volume(for: .finale) == 0.4)
+    }
+
+    /// A music.json saved before the finale had its own song still loads, with the finale silent at full volume.
+    @Test func aMusicFileFromBeforeTheFinaleSectionStillLoads() throws {
+        let old = #"""
+        {"tracks":["grid",{"fileName":"grid-1.mp3","title":"Board"}],"sectionVolumes":["grid",0.5],"masterVolume":0.7,"muted":false}
+        """#
+        try FileManager.default.createDirectory(at: library.directory, withIntermediateDirectories: true)
+        try Data(old.utf8).write(to: library.directory.appending(path: "music.json"))
+
+        let loaded = library.load()
+        #expect(loaded.tracks[.grid]?.title == "Board")
+        #expect(loaded.volume(for: .grid) == 0.5)
+        #expect(loaded.masterVolume == 0.7)
+        #expect(loaded.tracks[.finale] == nil)
+        #expect(loaded.volume(for: .finale) == 1)
+    }
 }

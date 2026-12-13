@@ -3,14 +3,16 @@ import Foundation
 /// The show's music rules: which section's song plays for what's on stage, how quickly songs switch, and how loud.
 nonisolated enum ShowMusic {
 
-    /// The four parts of the show that can each have their own song.
+    /// The five parts of the show that can each have their own song.
     enum Section: String, CaseIterable, Codable, Hashable, Sendable {
-        /// While the grid is up, and on an award before its voting opens, and through the finale.
+        /// While the grid is up, and on an award before its voting opens.
         case grid
         /// While voting is open on an award.
         case voting
         /// From the reveal's drumroll through the winner screen and its full chart.
         case reveal
+        /// The finale: the haiku slides and the prediction scoreboard.
+        case finale
         /// The host's "Please stand by" screen, over whatever's on stage.
         case standBy
 
@@ -19,6 +21,7 @@ nonisolated enum ShowMusic {
             case .grid: "Selection board"
             case .voting: "Voting"
             case .reveal: "Award reveal"
+            case .finale: "Finale"
             case .standBy: "Stand by"
             }
         }
@@ -29,8 +32,10 @@ nonisolated enum ShowMusic {
         if standingBy { return .standBy }
         guard let session else { return nil }
         switch session.screen {
-        case .grid, .haiku, .scoreboard:
+        case .grid:
             return .grid
+        case .haiku, .scoreboard:
+            return .finale
         case .award:
             switch session.currentTile?.state {
             case .revealed: return .reveal

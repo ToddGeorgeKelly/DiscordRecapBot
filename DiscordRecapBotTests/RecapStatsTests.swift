@@ -146,6 +146,20 @@ struct RecapStatsTests {
         #expect(value("Alice", in: board("attachments", boards)) == 2)
     }
 
+    @Test func mentionsMadeCountDistinctHumansOtherThanThemselvesSoBothMentionBoardsShareOneTotal() {
+        var server = archive([
+            message("1", by: "alice", mentions: ["bob", "bob", "alice", "robot", "carl"]),
+            message("2", by: "bob", mentions: ["alice"]),
+        ])
+        server.users["robot"] = ArchivedUser(id: "robot", displayName: "Robot", isBot: true)
+        let boards = RecapStats.leaderboards(for: server, timeZone: utc)
+        #expect(value("Alice", in: board("mentionsGiven", boards)) == 2)
+        #expect(value("Bob", in: board("mentionsGiven", boards)) == 1)
+        let given = board("mentionsGiven", boards).entries.reduce(0) { $0 + $1.value }
+        let received = board("mentionsReceived", boards).entries.reduce(0) { $0 + $1.value }
+        #expect(given == received)
+    }
+
     @Test func botsAreExcludedFromUserBoards() {
         var server = archive([message("1", by: "robot")])
         server.users["robot"] = ArchivedUser(id: "robot", displayName: "Robot", isBot: true)

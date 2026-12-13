@@ -99,7 +99,8 @@ nonisolated enum RecapStats {
             if !isWeekend && (9..<17).contains(hour) { tally.workHours += 1 }
             tally.attachments += message.attachmentCount
             tally.stickers += message.stickerCount
-            tally.mentionsGiven += message.mentionedUserIDs.count
+            // Counted like Got @'d (once per person per message, no self, no bots), so both boards share one total.
+            tally.mentionsGiven += Set(message.mentionedUserIDs).count { isHuman($0) && $0 != message.authorID }
             tally.reactionsReceived += message.reactions.reduce(0) { $0 + $1.count }
             if message.replyToAuthorID != nil { tally.repliesSent += 1 }
             if message.replyToAuthorID == message.authorID { tally.selfReplies += 1 }

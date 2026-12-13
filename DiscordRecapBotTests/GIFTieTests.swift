@@ -60,6 +60,25 @@ struct GIFTieTests {
         #expect(favorites["alice"]?.tiedGIFs.map(\.key) == ["tenor:222", "tenor:111"])
     }
 
+    @Test func gifsPostedOnceEachAreNotATie() {
+        let favorites = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", dog), message("2", by: "alice", cat), message("3", by: "alice", owl),
+        ]), excludingChannels: [])
+        let alice = favorites["alice"]!
+        #expect(alice.tiedGIFs.isEmpty)
+        #expect(!alice.hasGIFTie)
+        #expect(alice.gifTieBadge == nil)
+        #expect(alice.gif?.key == "tenor:222")
+        #expect(alice.gifCount == 1)
+    }
+
+    @Test func aSavedPickForAOnePostTieFallsBackToTheFirstPosted() throws {
+        let results = ServerResults(archive: archive([
+            message("1", by: "alice", dog), message("2", by: "alice", cat),
+        ]), omitted: [], nsfwOverride: nil, gifPicks: ["alice": "tenor:111"])
+        #expect(try #require(results.recap(for: "alice")).favorites.gif?.key == "tenor:222")
+    }
+
     // MARK: Resolving the favorite
 
     @Test func aPickAmongTheTiedBecomesTheFavorite() {

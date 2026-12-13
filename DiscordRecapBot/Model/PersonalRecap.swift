@@ -54,7 +54,8 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
         var emojiCount = 0
         var gif: GIFRef?
         var gifCount = 0
-        /// Every GIF tied with `gif` for most posted, first posted first (the default favorite leads). Empty without a tie.
+        /// Every GIF tied with `gif` for most posted, first posted first (the default favorite leads). Empty without a tie,
+        /// and when the tied GIFs were each posted only once.
         var tiedGIFs: [GIFRef] = []
 
         /// Whether the host can pick between several equally posted GIFs.
@@ -251,7 +252,8 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
             }
             favorites[person, default: Favorites()].gif = tied.first
             favorites[person, default: Favorites()].gifCount = top
-            favorites[person, default: Favorites()].tiedGIFs = tied.count > 1 ? tied : []
+            // GIFs posted once each aren't a real tie, so there's nothing to pick.
+            favorites[person, default: Favorites()].tiedGIFs = tied.count > 1 && top >= 2 ? tied : []
         }
         return favorites
     }

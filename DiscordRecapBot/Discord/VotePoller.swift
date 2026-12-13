@@ -153,10 +153,15 @@ final class VotePoller {
 
     // MARK: Status
 
+    /// What to do when messages arrive without text. Nil when none have.
+    static func messageContentNote(emptyMessages: Int) -> String? {
+        emptyMessages == 0 ? nil
+            : "\(emptyMessages) \(emptyMessages == 1 ? "message" : "messages") came through with no text. Turn on Message Content Intent for the bot in the Discord Developer Portal (Bot → Privileged Gateway Intents)."
+    }
+
     var status: Status {
         let channel = "#\(channelName)"
-        let note = emptyMessages == 0 ? nil
-            : "\(emptyMessages) \(emptyMessages == 1 ? "message" : "messages") came through with no text. Turn on Message Content Intent for the bot in the Discord Developer Portal (Bot → Privileged Gateway Intents)."
+        let note = Self.messageContentNote(emptyMessages: emptyMessages)
         guard let error else {
             return Status(text: "Listening in \(channel) · \(messagesRead) \(messagesRead == 1 ? "message" : "messages") read",
                           isProblem: false, note: note)

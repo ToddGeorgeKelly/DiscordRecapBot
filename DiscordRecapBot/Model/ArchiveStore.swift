@@ -164,6 +164,24 @@ nonisolated struct ArchiveStore: Sendable {
         try encoder.encode(settings).write(to: winnerRolesURL(guildID: guildID), options: .atomic)
     }
 
+    private func recapReleaseURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-recap-release.json")
+    }
+
+    /// This server's Release recaps switch, `!recap` channel, and where reading left off. Off when never saved.
+    func recapRelease(guildID: String) -> RecapRelease {
+        guard let data = try? Data(contentsOf: recapReleaseURL(guildID: guildID)),
+              let release = try? JSONDecoder().decode(RecapRelease.self, from: data) else { return RecapRelease() }
+        return release
+    }
+
+    func saveRecapRelease(_ release: RecapRelease, guildID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(release).write(to: recapReleaseURL(guildID: guildID), options: .atomic)
+    }
+
     private func awardSettingsURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-awards.json")
     }

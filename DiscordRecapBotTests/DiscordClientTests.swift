@@ -184,6 +184,40 @@ struct DiscordClientTests {
         #expect(parts[1].body == png)
     }
 
+    @Test func postsAnImageAsAReplyThatPingsOnlyTheAsker() async throws {
+        let transport = FakeTransport { _, _ in .init(body: messageJSON(id: "99", channel: "c7")) }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+
+        try await client.postImage(channelID: "c7", png: Data([1]), filename: "recap.png", content: "", replyTo: "42")
+
+        let request = try #require(transport.requests.first)
+        let payload = try #require(try JSONSerialization.jsonObject(with: parts(of: request)[0].body) as? [String: Any])
+        let reference = try #require(payload["message_reference"] as? [String: Any])
+        #expect(reference["message_id"] as? String == "42")
+        #expect(reference["fail_if_not_exists"] as? Bool == false)
+        let mentions = try #require(payload["allowed_mentions"] as? [String: Any])
+        #expect(mentions["parse"] as? [String] == [])
+        #expect(mentions["replied_user"] as? Bool == true)
+    }
+
+    @Test func postsATextReply() async throws {
+        let transport = FakeTransport { _, _ in .init(body: messageJSON(id: "100", channel: "c7")) }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+
+        let id = try await client.postMessage(channelID: "c7", content: "No recap for you", replyTo: "42")
+
+        #expect(id == "100")
+        let request = try #require(transport.requests.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/api/v10/channels/c7/messages")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        let body = try #require(request.httpBody)
+        let payload = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(payload["content"] as? String == "No recap for you")
+        #expect((payload["message_reference"] as? [String: Any])?["message_id"] as? String == "42")
+        #expect((payload["allowed_mentions"] as? [String: Any])?["parse"] as? [String] == [])
+    }
+
     @Test func postingAnImageWaitsOutRateLimits() async throws {
         let transport = FakeTransport { _, hits in
             hits == 0 ? .init(status: 429, body: ["retry_after": 1.5, "message": "slow down"]) : .init(body: messageJSON(id: "5"))

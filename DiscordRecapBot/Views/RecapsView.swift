@@ -3,10 +3,26 @@ import SwiftUI
 /// The Recaps page: every member who gets a `!recap` slide, and the selected one's slide scaled to fit, for the host to review.
 struct RecapsView: View {
     let results: ServerResults
+    /// The Release recaps switch, `!recap` channel, and request log.
+    let release: RecapReleasePanel
     @State private var selectedID: String?
 
     var body: some View {
         let members = results.recapMembers
+        VStack(spacing: 0) {
+            release
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+            Divider()
+            memberList(members)
+        }
+        .navigationTitle("Recaps (\(members.count))")
+        .onAppear {
+            if selectedID == nil { selectedID = members.first?.id }
+        }
+    }
+
+    private func memberList(_ members: [ArchivedUser]) -> some View {
         HStack(spacing: 0) {
             List(members, id: \.id, selection: $selectedID) { user in
                 HStack(spacing: 10) {
@@ -20,10 +36,6 @@ struct RecapsView: View {
             Divider()
             preview(members: members)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .navigationTitle("Recaps (\(members.count))")
-        .onAppear {
-            if selectedID == nil { selectedID = members.first?.id }
         }
     }
 
@@ -57,7 +69,128 @@ struct RecapsView: View {
     }
 }
 
+/// The Recaps page's top bar: the Release recaps switch and `!recap` channel, whether the bot is answering, and the
+/// latest requests. Off by default; the switch can't go on until a channel is picked.
+struct RecapReleasePanel: View {
+    let channels: [ArchivedChannel]
+    let release: RecapRelease
+    /// The channel's name for the status line.
+    let channelName: String
+    let hasToken: Bool
+    /// The responder's line while it's answering (or stopped); nil when it never started.
+    let status: RecapResponder.Status?
+    let log: [RecapResponder.LogEntry]
+    let onRelease: (Bool) -> Void
+    let onChannel: (String?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 24) {
+                Toggle("Release recaps", isOn: Binding(get: { release.isReleased }, set: onRelease))
+                    .toggleStyle(.switch)
+                    .disabled(release.channelID == nil && !release.isReleased)
+                    .help("While on, anyone who types !recap in the channel gets their slide as a reply. Off stops answering.")
+                ShowChannelPicker(title: "!recap channel", noneTitle: "None", channels: channels,
+                                  channelID: release.channelID, onChange: onChannel)
+                    .frame(width: 300)
+                Spacer()
+            }
+            statusLine
+            if !log.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(log) { entry in
+                            HStack(spacing: 6) {
+                                Image(systemName: entry.outcome.symbol)
+                                    .foregroundStyle(entry.outcome.color)
+                                    .frame(width: 16)
+                                Text(entry.date, format: .dateTime.hour().minute().second())
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                Text(twemoji: entry.name).fontWeight(.medium)
+                                Text(entry.outcome.summary).foregroundStyle(.secondary)
+                            }
+                            .font(.callout)
+                            .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 96)
+            }
+        }
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        if release.isReleased, let status {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(status.text, systemImage: status.isProblem ? "exclamationmark.triangle.fill" : "dot.radiowaves.left.and.right")
+                    .foregroundStyle(status.isProblem ? .red : .green)
+                if let note = status.note {
+                    Text(note).font(.caption).foregroundStyle(.orange)
+                }
+            }
+        } else {
+            Text(idleText).foregroundStyle(.secondary)
+        }
+        Text("The bot needs View Channel, Read Message History, Send Messages and Attach Files in the channel, and Message Content Intent on in the Discord Developer Portal (Bot → Privileged Gateway Intents) to read !recap.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    private var idleText: String {
+        if release.channelID == nil { return "Pick a channel, then release recaps. Until then nobody can use !recap." }
+        if !release.isReleased { return "Not released — nobody can use !recap in #\(channelName) yet." }
+        if !hasToken { return "Connect with the bot token to answer !recap." }
+        return "Starting…"
+    }
+}
+
+extension RecapResponder.LogEntry.Outcome {
+    var summary: String {
+        switch self {
+        case .sent: "got their slide"
+        case .noRecap: "has no recap — sent the note"
+        case .cooldown: "asked again within a minute — skipped"
+        case .failed(let why): "failed — \(why)"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .sent: "checkmark.circle.fill"
+        case .noRecap: "text.bubble"
+        case .cooldown: "hourglass"
+        case .failed: "xmark.octagon.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .sent: .green
+        case .noRecap, .cooldown: .secondary
+        case .failed: .red
+        }
+    }
+}
+
 #Preview("Recaps page") {
-    RecapsView(results: ServerResults(archive: LikesPreviewData.archive, omitted: [], nsfwOverride: nil))
-        .frame(width: 1100, height: 560)
+    let archive = LikesPreviewData.archive
+    let now = Date.now
+    let names = Array(archive.users.values.map(\.displayName).sorted().prefix(3))
+    let channels = [ArchivedChannel(id: "1", name: "general", status: .complete),
+                    ArchivedChannel(id: "2", name: "bot-commands", status: .complete)]
+    RecapsView(results: ServerResults(archive: archive, omitted: [], nsfwOverride: nil),
+               release: RecapReleasePanel(
+                channels: channels, release: RecapRelease(isReleased: true, channelID: "2"),
+                channelName: "bot-commands", hasToken: true,
+                status: .init(text: "Listening in #bot-commands · 3 requests answered", isProblem: false),
+                log: [
+                    .init(messageID: "4", name: names.first ?? "Alice", date: now, outcome: .cooldown),
+                    .init(messageID: "3", name: "Quiet Quinn", date: now.addingTimeInterval(-40), outcome: .noRecap),
+                    .init(messageID: "2", name: names.dropFirst().first ?? "Bob", date: now.addingTimeInterval(-95), outcome: .sent),
+                    .init(messageID: "1", name: names.first ?? "Alice", date: now.addingTimeInterval(-100), outcome: .sent),
+                ],
+                onRelease: { _ in }, onChannel: { _ in }))
+        .frame(width: 1100, height: 760)
 }

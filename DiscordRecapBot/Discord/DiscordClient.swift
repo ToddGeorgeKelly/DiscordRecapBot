@@ -189,15 +189,12 @@ nonisolated final class DiscordClient: Sendable {
     }
 
     /// Posts a PNG to a channel as an attachment, with `content` as the message text. Returns the new message's ID.
+    /// With `replyTo`, it's a reply to that message, which pings only its author.
     @discardableResult
-    func postImage(channelID: String, png: Data, filename: String, content: String) async throws -> String {
+    func postImage(channelID: String, png: Data, filename: String, content: String, replyTo: String? = nil) async throws -> String {
         let path = "channels/\(channelID)/messages"
-        let payload: [String: Any] = [
-            "content": content,
-            "attachments": [["id": 0, "filename": filename]],
-            // Names in the text are plain text; never ping anyone.
-            "allowed_mentions": ["parse": [String]()],
-        ]
+        var payload = Self.messagePayload(content: content, replyTo: replyTo)
+        payload["attachments"] = [["id": 0, "filename": filename]]
         let boundary = "DiscordRecapBot-\(UUID().uuidString)"
         var body = Data()
         func line(_ text: String) { body.append(Data((text + "\r\n").utf8)) }
@@ -222,6 +219,30 @@ nonisolated final class DiscordClient: Sendable {
         // A 5xx or a dropped connection may mean the message went through, so never send it again by itself.
         let message: PostedMessage = try await send(request, path: path, retryingFailures: false)
         return message.id
+    }
+
+    /// Posts a text message, as a reply to `replyTo` when given. Returns the new message's ID.
+    @discardableResult
+    func postMessage(channelID: String, content: String, replyTo: String? = nil) async throws -> String {
+        let path = "channels/\(channelID)/messages"
+        var request = request(path)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: Self.messagePayload(content: content, replyTo: replyTo))
+        // A 5xx or a dropped connection may mean the message went through, so never send it again by itself.
+        let message: PostedMessage = try await send(request, path: path, retryingFailures: false)
+        return message.id
+    }
+
+    /// A message's JSON. Names in the text are plain text and never ping anyone; a reply pings only the person replied to,
+    /// and still goes if their message was deleted.
+    private static func messagePayload(content: String, replyTo: String?) -> [String: Any] {
+        var payload: [String: Any] = ["content": content, "allowed_mentions": ["parse": [String]()]]
+        if let replyTo {
+            payload["message_reference"] = ["message_id": replyTo, "fail_if_not_exists": false]
+            payload["allowed_mentions"] = ["parse": [String](), "replied_user": true]
+        }
+        return payload
     }
 
     private struct PostedMessage: Decodable {

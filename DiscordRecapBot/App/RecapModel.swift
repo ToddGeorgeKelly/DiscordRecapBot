@@ -223,7 +223,10 @@ final class RecapModel {
     /// Every server with an archive on disk, readable without connecting.
     private(set) var savedServers: [ArchiveStore.SavedServer] = []
     /// Loaded archives and leaderboards, keyed by guild ID. Filled when a server's sidebar section expands.
-    private(set) var results: [String: ServerResults] = [:]
+    private(set) var results: [String: ServerResults] = [:] {
+        // A released server starts answering `!recap` once its results load, and stops if they go.
+        didSet { for guildID in Set(results.keys).union(recapResponders.keys) { syncRecapResponder(guildID: guildID) } }
+    }
     private(set) var expandedGuildIDs: Set<String> = []
     /// Running awards shows, one per server, shared by the host page and the stage window. Kept in memory only.
     var shows: [String: ShowSession] = [:]
@@ -250,6 +253,10 @@ final class RecapModel {
     init() {
         savedServers = store.savedServers()
         if let first = savedServers.first { setExpanded(true, guildID: first.guildID) }
+        // Recaps the host left released keep being answered: load those servers so their responders can start.
+        for server in savedServers where store.recapRelease(guildID: server.guildID).pollingChannelID != nil {
+            loadResults(guildID: server.guildID)
+        }
     }
 
     func isExpanded(_ guildID: String) -> Bool { expandedGuildIDs.contains(guildID) }
@@ -275,6 +282,7 @@ final class RecapModel {
         do {
             guilds = try await DiscordClient(token: trimmed).guilds()
             TokenStore.save(trimmed)
+            for guildID in results.keys { syncRecapResponder(guildID: guildID) }
             errorMessage = guilds.isEmpty ? "The bot isn't in any servers yet. Use the invite link from step 4." : nil
             if selectedGuildID == nil { selectedGuildID = guilds.first?.id }
         } catch {
@@ -797,6 +805,91 @@ final class RecapModel {
         }
         votePollers[guildID] = poller
         poller.start()
+    }
+
+    // MARK: Answering !recap
+
+    /// Release switches and channels as last saved, by guild ID. Anything else is read from disk.
+    private var recapReleases: [String: RecapRelease] = [:]
+    /// Each released server's `!recap` responder. A stopped one stays so its log stays on the Recaps page.
+    private(set) var recapResponders: [String: RecapResponder] = [:]
+
+    /// This server's Release recaps switch and `!recap` channel.
+    func recapRelease(guildID: String) -> RecapRelease {
+        recapReleases[guildID] ?? store.recapRelease(guildID: guildID)
+    }
+
+    /// Flips Release recaps. On (with a channel) starts answering requests sent from now; off stops right away.
+    func setRecapsReleased(_ released: Bool, guildID: String) {
+        var release = recapRelease(guildID: guildID)
+        release.setReleased(released, now: .now)
+        saveRecapRelease(release, guildID: guildID)
+        syncRecapResponder(guildID: guildID)
+    }
+
+    /// Saves the channel `!recap` is answered in. While released, answering moves there, starting from now.
+    func setRecapChannelID(_ channelID: String?, guildID: String) {
+        let channelID = channelID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var release = recapRelease(guildID: guildID)
+        release.setChannel(channelID?.isEmpty == true ? nil : channelID, now: .now)
+        saveRecapRelease(release, guildID: guildID)
+        syncRecapResponder(guildID: guildID)
+    }
+
+    private func saveRecapRelease(_ release: RecapRelease, guildID: String) {
+        recapReleases[guildID] = release
+        do {
+            try store.saveRecapRelease(release, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the recap settings: \(error.localizedDescription)"
+        }
+    }
+
+    /// Answers `!recap` while the server is released with a channel picked, its results are loaded, and there's a token.
+    /// Stops otherwise.
+    private func syncRecapResponder(guildID: String) {
+        let release = recapReleases[guildID] ?? store.recapRelease(guildID: guildID)
+        recapReleases[guildID] = release
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let channelID = results[guildID] != nil && !token.isEmpty ? release.pollingChannelID : nil
+        if let responder = recapResponders[guildID], responder.isRunning, responder.channelID == channelID { return }
+        recapResponders[guildID]?.stop()
+        guard let channelID else { return }
+        let client = DiscordClient(token: token)
+        let responder = RecapResponder(
+            channelID: channelID, channelName: channelName(channelID, guildID: guildID), cursor: release.startCursor(now: .now),
+            fetch: { try await client.messages(channelID: $0, after: $1) },
+            recap: { [weak self] in self?.results[guildID]?.recap(for: $0) },
+            send: { [weak self] channelID, replyTo, answer in
+                switch answer {
+                case .text(let text):
+                    try await client.postMessage(channelID: channelID, content: text, replyTo: replyTo)
+                case .slide(let recap):
+                    guard let png = await self?.recapPNG(recap, guildID: guildID) else { throw RecapDrawingError() }
+                    try await client.postImage(channelID: channelID, png: png, filename: "recap-\(recap.userID).png",
+                                               content: "📊 \(recap.name)’s 2026 in \(recap.serverName)", replyTo: replyTo)
+                }
+            },
+            saveCursor: { [weak self] cursor in
+                guard let self, var release = recapReleases[guildID], release.channelID == channelID else { return }
+                release.cursor = cursor
+                saveRecapRelease(release, guildID: guildID)
+            })
+        recapResponders[guildID] = responder
+        responder.start()
+    }
+
+    /// Draws a recap slide, fetching the person's avatar and favorite GIF first so they're in the picture.
+    private func recapPNG(_ recap: PersonalRecap, guildID: String) async -> Data? {
+        let users = results[guildID]?.archive.users ?? [:]
+        if let user = users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
+        let gifs = gifCache()
+        if let gif = recap.favorites.gif { await gifs.prefetch([gif]) }
+        return await SlideRenderer.png(of: recap, avatars: StageAvatars(guildID: guildID, users: users, cache: .standard), gifs: gifs)
+    }
+
+    private struct RecapDrawingError: LocalizedError {
+        var errorDescription: String? { "couldn't draw the slide" }
     }
 
     /// Deletes the saved archive so the next scan starts fresh.

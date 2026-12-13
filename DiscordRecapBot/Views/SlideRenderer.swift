@@ -5,7 +5,16 @@ import SwiftUI
 enum SlideRenderer {
     /// GIFs are drawn as their first frame, from `gifs` when they're already downloaded.
     static func png(of session: ShowSession, serverName: String, avatars: StageAvatars, gifs: GIFCache? = nil) async -> Data? {
-        let renderer = ImageRenderer(content: StageContent(session: session, serverName: serverName)
+        await png(of: StageContent(session: session, serverName: serverName), avatars: avatars, gifs: gifs)
+    }
+
+    /// A person's `!recap` slide, drawn the same way.
+    static func png(of recap: PersonalRecap, avatars: StageAvatars, gifs: GIFCache? = nil) async -> Data? {
+        await png(of: RecapSlideView(recap: recap), avatars: avatars, gifs: gifs)
+    }
+
+    private static func png(of content: some View, avatars: StageAvatars, gifs: GIFCache?) async -> Data? {
+        let renderer = ImageRenderer(content: content
             .frame(width: StageView.size.width, height: StageView.size.height)
             .environment(\.stageAvatars, avatars)
             .environment(\.stageGIFs, gifs)

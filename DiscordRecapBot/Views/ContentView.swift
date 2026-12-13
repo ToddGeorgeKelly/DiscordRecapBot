@@ -98,7 +98,15 @@ struct ContentView: View {
                 model.setLikeRule($0, guildID: guildID)
             }
         } else if selection?.page == .recaps, let results, let guildID = selection?.guildID {
-            RecapsView(results: results)
+            let release = model.recapRelease(guildID: guildID)
+            let responder = model.recapResponders[guildID]
+            RecapsView(results: results, release: RecapReleasePanel(
+                channels: results.archive.channels, release: release,
+                channelName: release.channelID.map { model.channelName($0, guildID: guildID) } ?? "",
+                hasToken: !model.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                status: responder?.status, log: responder?.log ?? [],
+                onRelease: { model.setRecapsReleased($0, guildID: guildID) },
+                onChannel: { model.setRecapChannelID($0, guildID: guildID) }))
                 .environment(\.stageGIFs, model.gifCache())
                 .id(guildID)
         } else if selection?.page == .haikus, let results {

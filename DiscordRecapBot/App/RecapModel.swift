@@ -718,6 +718,26 @@ final class RecapModel {
         }
     }
 
+    /// "Post animated images" picks made this session, by guild ID. Anything else is read from disk.
+    private var animatedPosts: [String: Bool] = [:]
+    /// Draws posted slides and `!recap` replies one at a time, across every server.
+    @ObservationIgnored private let renderQueue = RenderQueue()
+
+    /// Whether slides and `!recap` replies where something moves are posted as animated GIFs. Off by default.
+    func postsAnimatedImages(guildID: String) -> Bool {
+        animatedPosts[guildID] ?? store.postsAnimatedImages(guildID: guildID)
+    }
+
+    /// Saves "Post animated images". Applies from the next slide or reply drawn.
+    func setPostsAnimatedImages(_ on: Bool, guildID: String) {
+        animatedPosts[guildID] = on
+        do {
+            try store.savePostsAnimatedImages(on, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the animated images setting: \(error.localizedDescription)"
+        }
+    }
+
     /// Whether stage slides are posted to the post channel: ask each time (the default), always, or never.
     func postingPolicy(guildID: String) -> PostingPolicy {
         postingPolicies[guildID] ?? store.postingPolicy(guildID: guildID)
@@ -786,17 +806,24 @@ final class RecapModel {
             guard let self else { return nil }
             let archive = results[guildID]?.archive
             let avatars = avatars(guildID: guildID)
+            let animated = postsAnimatedImages(guildID: guildID)
             // A lone winner's banner goes behind their reveal; the live stage has usually fetched it already.
             if let tile = post.session.currentTile, let winnerID = ProfileBackdrop.soloWinnerID(tile.winners),
-               let banner = avatars.art(userID: winnerID)?.banner() {
-                _ = await AvatarCache.standard.stillData(for: banner)
+               let art = avatars.art(userID: winnerID) {
+                if let banner = art.banner() { _ = await AvatarCache.standard.stillData(for: banner) }
+                if animated {
+                    for image in art.movingDownloads { _ = await AvatarCache.standard.file(for: image) }
+                }
             }
             // Certified Banger's pictures, in case the show-start download hasn't finished or failed.
             if post.session.currentTile?.award.boardID == MostLiked.boardID {
                 await avatars.likedImages?.prefetch(post.session.show.likedMessagesToPrefetch)
             }
-            return await SlideRenderer.png(of: post.session, serverName: archive?.guildName ?? "Server",
-                                           avatars: avatars, gifs: gifCache())
+            let gifs = gifCache()
+            return await renderQueue.run {
+                await SlideRenderer.image(of: post.session, serverName: archive?.guildName ?? "Server", avatars: avatars,
+                                          gifs: gifs, animated: animated)
+            }
         }, upload: { channelID, png, filename, content in
             try await client.postImage(channelID: channelID, png: png, filename: filename, content: content)
         })
@@ -999,8 +1026,8 @@ final class RecapModel {
                 case .text(let text):
                     try await client.postMessage(channelID: channelID, content: text, replyTo: replyTo)
                 case .slide(let recap):
-                    guard let png = await self?.recapPNG(recap, guildID: guildID) else { throw RecapDrawingError() }
-                    try await client.postImage(channelID: channelID, png: png, filename: "recap-\(recap.userID).png",
+                    guard let image = await self?.recapImage(recap, guildID: guildID) else { throw RecapDrawingError() }
+                    try await client.postImage(channelID: channelID, png: image, filename: "recap-\(recap.userID).png",
                                                content: "📊 \(recap.name)’s 2026 in \(recap.serverName)", replyTo: replyTo)
                 }
             },
@@ -1014,15 +1041,21 @@ final class RecapModel {
     }
 
     /// Draws a recap slide, fetching the person's avatar, banner, frame, liked message's picture, favorite server emoji, and favorite GIF first so they're in the picture.
-    private func recapPNG(_ recap: PersonalRecap, guildID: String) async -> Data? {
+    /// A PNG, or an animated GIF when "Post animated images" is on and something on it moves. Drawn in the shared render
+    /// queue, so only one slide is ever drawn at a time.
+    private func recapImage(_ recap: PersonalRecap, guildID: String) async -> Data? {
         let avatars = avatars(guildID: guildID)
+        let animated = postsAnimatedImages(guildID: guildID)
         if let user = avatars.users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
         for image in avatars.art(userID: recap.userID)?.stillDownloads ?? [] { _ = await AvatarCache.standard.stillData(for: image) }
+        if animated {
+            for image in avatars.art(userID: recap.userID)?.movingDownloads ?? [] { _ = await AvatarCache.standard.file(for: image) }
+        }
         if let emoji = recap.favorites.customEmoji { _ = await AvatarCache.standard.imageData(for: emoji.cdnImage) }
         if let liked = recap.likedMessage { _ = await avatars.likedImages?.image(for: liked) }
         let gifs = gifCache()
         if let gif = recap.favorites.gif { await gifs.prefetch([gif]) }
-        return await SlideRenderer.png(of: recap, avatars: avatars, gifs: gifs)
+        return await renderQueue.run { await SlideRenderer.image(of: recap, avatars: avatars, gifs: gifs, animated: animated) }
     }
 
     private struct RecapDrawingError: LocalizedError {

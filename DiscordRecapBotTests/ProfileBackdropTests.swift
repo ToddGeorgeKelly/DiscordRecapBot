@@ -87,6 +87,12 @@ struct ProfileBackdropTests {
         #expect(art().stillDownloads.isEmpty)
     }
 
+    @Test func aMovingPictureAlsoNeedsTheMovingFrame() {
+        let both = art(banner: "a_moves", decoration: "a_frame")
+        #expect(both.movingDownloads.map(\.fileName) == ["decoration-a_frame-animated.png"], "the banner's GIF is the still's file")
+        #expect(art(banner: "a_moves", decoration: "frame").movingDownloads.isEmpty)
+    }
+
     // MARK: Stage
 
     @Test func theStageShowsABannerOnlyForASingleWinner() {

@@ -61,6 +61,9 @@ struct HostSettingsPane: View {
                 }
             }
             help("Ask each time puts a Post or Skip prompt at the top of the Live tab before each slide goes out.")
+            Toggle("Post animated images", isOn: Binding(get: { model.postsAnimatedImages(guildID: guildID) },
+                                                         set: { model.setPostsAnimatedImages($0, guildID: guildID) }))
+            help("Slides and `!recap` replies with something moving (a GIF, an animated banner or frame) are posted as GIFs instead of still pictures. They take a few seconds longer to draw, and fall back to the still when the GIF would be too big for Discord.")
         } header: {
             header("2  Channels & posting", .channels)
         }

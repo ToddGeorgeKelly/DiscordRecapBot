@@ -88,4 +88,10 @@ nonisolated extension ProfileArt {
     var stillDownloads: [CDNImage] {
         [banner(), decoration()].compactMap { $0 }
     }
+
+    /// What else to download before drawing a moving picture of this person (an animated post): a moving frame. A moving
+    /// banner shares the still's file.
+    var movingDownloads: [CDNImage] {
+        [decoration(animated: true)].compactMap { $0 }.filter(\.isAnimated)
+    }
 }

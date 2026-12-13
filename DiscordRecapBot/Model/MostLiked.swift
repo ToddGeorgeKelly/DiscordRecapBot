@@ -116,14 +116,44 @@ nonisolated struct LikedMessage: Identifiable, Hashable, Sendable {
     var likes: Int
     /// The biggest counted reaction, as people see it ("😂" or ":pog:"). Nil in unique-people mode with no reactions left.
     var topReaction: String?
+    /// The message has an image file or an image/GIF link preview (or a file an older archive didn't describe), so a
+    /// fresh copy of it may have a picture to show (see `LikedImageCache`).
+    var mayHaveImage = false
+
+    /// What a message with a picture and no text quotes when the picture can't be shown.
+    static let imageStandIn = "🖼️ An image"
+
+    /// The text to put under the picture: the quote, or nil when the quote is only the picture's stand-in.
+    var caption: String? {
+        quote == Self.imageStandIn || quote.isEmpty ? nil : quote
+    }
 
     /// The quote for a message, with a stand-in like "🖼️ An image" when it has no text.
     static func quote(for message: ArchivedMessage, in archive: ServerArchive) -> String {
         let text = quote(message.content, in: archive).trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { return text }
-        if message.attachmentCount > 0 || !message.attachments.isEmpty || !message.embeds.isEmpty { return "🖼️ An image" }
+        if message.attachmentCount > 0 || !message.attachments.isEmpty || !message.embeds.isEmpty { return imageStandIn }
         if message.stickerCount > 0 { return "🏷️ A sticker" }
         return ""
+    }
+
+    /// File extensions drawn as pictures.
+    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "avif"]
+
+    /// Whether a file is a picture, by its type or else its extension.
+    static func isImage(filename: String?, contentType: String?) -> Bool {
+        if let contentType { return contentType.lowercased().hasPrefix("image/") }
+        return imageExtensions.contains((filename.map { URL(filePath: $0).pathExtension } ?? "").lowercased())
+    }
+
+    /// Embed types that carry a picture: an image link, or a GIF (Tenor, Giphy) whose preview is a still.
+    static let imageEmbedTypes: Set<String> = ["image", "gifv"]
+
+    /// Whether a fresh copy of the message may have a picture to show.
+    static func mayHaveImage(_ message: ArchivedMessage) -> Bool {
+        message.attachmentCount > message.attachments.count
+            || message.attachments.contains { isImage(filename: $0.filename, contentType: $0.contentType) }
+            || message.embeds.contains { imageEmbedTypes.contains($0.type ?? "") }
     }
 
     /// Discord's markup made readable: `<@id>` → "@Name", `<#id>` → "#channel", `<@&id>` → "@Role", `<:pog:123>` → ":pog:".
@@ -171,7 +201,7 @@ nonisolated struct MostLiked: Hashable, Sendable {
             return LikedMessage(id: message.id, channelID: message.channelID, authorID: message.authorID,
                                 authorName: archive.users[message.authorID]?.displayName ?? "Unknown (\(message.authorID.suffix(4)))",
                                 timestamp: message.timestamp, quote: LikedMessage.quote(for: message, in: archive),
-                                likes: likes, topReaction: top?.emoji)
+                                likes: likes, topReaction: top?.emoji, mayHaveImage: LikedMessage.mayHaveImage(message))
         }
         .sorted { ($1.likes, $0.timestamp, $0.id) < ($0.likes, $1.timestamp, $1.id) }
         indexByID = Dictionary(ranked.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })

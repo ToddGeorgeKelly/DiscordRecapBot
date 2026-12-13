@@ -580,6 +580,14 @@ nonisolated struct AwardShow: Sendable {
         return mostLiked.message(id: entry.id)
     }
 
+    /// The Certified Banger messages the stage quotes (winners and runners-up) that may have a picture, to download
+    /// before the reveal.
+    var likedMessagesToPrefetch: [LikedMessage] {
+        tiles.flatMap(\.tiles).filter { $0.award.boardID == MostLiked.boardID && !$0.isMosts }.flatMap { tile in
+            (tile.everyWinner + runnersUp(for: tile.id)).compactMap { likedMessage(for: $0, on: tile) }.filter(\.mayHaveImage)
+        }
+    }
+
     /// A like count in the host's unit, e.g. "312 reactions".
     func likeCountLabel(_ count: Int) -> String {
         mostLiked.rule.countLabel(count)

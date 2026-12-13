@@ -325,8 +325,8 @@ private struct StageAward: View {
     }
 
     var body: some View {
-        // A per-message reveal is tall, so its header is smaller once it's revealed.
-        let compact = layout != .counts && tile.state == .revealed
+        // A per-message reveal, or one quoting a message, is tall, so its header is smaller once it's revealed.
+        let compact = (layout != .counts || quotesExamples) && tile.state == .revealed
         VStack(spacing: compact ? 10 : 14) {
             EmojiImage(tile.award.emoji, size: compact ? 96 : 136)
             Text(twemoji: tile.award.name, size: compact ? 64 : 76)
@@ -517,6 +517,13 @@ private struct StageAward: View {
 
     private var layout: AwardShow.Tile.RevealLayout { tile.revealLayout }
 
+    /// Whether the one-sided reveal quotes a winner's matching message (one or two winners on a message award).
+    private var quotesExamples: Bool {
+        guard !isTwoSided, !playsGIFs else { return false }
+        let winners = soloWinners
+        return winners.count <= 2 && winners.contains { show.example(for: $0.entry, on: tile) != nil }
+    }
+
     /// Both mode with a winner each way: the reveal has two sides, so the header is shorter.
     private var isTwoSided: Bool { layout == .split || layout == .sweep }
 
@@ -567,7 +574,7 @@ private struct StageAward: View {
     }
 
     private var soloReveal: some View {
-        VStack(spacing: 28) {
+        VStack(spacing: quotesExamples ? 20 : 28) {
             let winners = soloWinners
             let mentioners = winners.count == 1 ? show.topMentioners(of: winners[0].entry, on: tile) : []
             // A big rate and the mentioners row don't both fit at full size.
@@ -620,7 +627,7 @@ private struct StageAward: View {
                             if let message = show.likedMessage(for: entry, on: tile) {
                                 StageLikedRunnerUp(message: message, countLabel: show.likeCountLabel(message.likes))
                             } else {
-                                StagePerson(entry: entry, size: playsGIFs || tight ? 64 : 90, nameSize: 24, highlight: false,
+                                StagePerson(entry: entry, size: playsGIFs || tight || quotesExamples ? 64 : 90, nameSize: 24, highlight: false,
                                             share: show.share(for: entry, on: tile), rate: row.rate)
                             }
                             if playsGIFs {
@@ -1654,6 +1661,13 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Accidental Pangram reveal, two winners quoted, as posted") {
+    StageContent(session: StagePreviewData.session(revealing: "pangram", examples: StagePreviewData.examples, tiedTop: true),
+                 serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
 #Preview("Most Wanted reveal") {
     StageContent(session: StagePreviewData.session(revealing: "most_wanted", mentioners: StagePreviewData.mentioners),
                  serverName: "The Group Chat")
@@ -1797,14 +1811,16 @@ enum StagePreviewData {
 
     /// `mosts` fills the Server Mosts column; `gifs` are what the GIF slides play.
     static func session(revealing awardID: String? = nil, mosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(),
-                        mentioners: Mentioners = Mentioners(), examples: AwardExamples = AwardExamples()) -> ShowSession {
+                        mentioners: Mentioners = Mentioners(), examples: AwardExamples = AwardExamples(),
+                        tiedTop: Bool = false) -> ShowSession {
         let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
         var users: [String: ArchivedUser] = [:]
         for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
         let boards = Award.all.map { award in
             Leaderboard(id: award.boardID, title: award.name, blurb: "", category: .activity,
                         entries: names.enumerated().map { index, name in
-                            Leaderboard.Entry(id: name, label: name.capitalized, value: Double(700 - index * 90), people: [name])
+                            Leaderboard.Entry(id: name, label: name.capitalized,
+                                              value: Double(700 - (tiedTop ? max(index - 1, 0) : index) * 90), people: [name])
                         })
         }
         var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
@@ -1847,6 +1863,7 @@ extension StagePreviewData {
         let start = Date(timeIntervalSince1970: 1_772_582_400)
         var archive = ServerArchive(guildID: "g", guildName: "The Group Chat", rangeStart: start, rangeEnd: start.addingTimeInterval(86400 * 90))
         archive.users["alice"] = ArchivedUser(id: "alice", displayName: "Alice", isBot: false)
+        archive.users["bob"] = ArchivedUser(id: "bob", displayName: "Bob", isBot: false)
         archive.channels = [ArchivedChannel(id: "general", name: "general", status: .complete),
                             ArchivedChannel(id: "games", name: "game-night", status: .complete)]
         let texts = [
@@ -1854,7 +1871,11 @@ extension StagePreviewData {
             ("games", 40, "ok so jake brought five dozen liquor jugs to game night and nobody questioned it, which honestly says a lot "
                 + "about this server and also why my wife keeps asking what exactly we do on thursdays", 14),
         ]
-        archive.messages = texts.enumerated().map { index, item in
+        let bob = ArchivedMessage(id: "bob1", channelID: "general", authorID: "bob", timestamp: start.addingTimeInterval(60 * 86400),
+                                  content: "sphinx of black quartz, judge my vow. also who took the last of the pizza from the fridge, i am "
+                                      + "not mad just disappointed", attachmentCount: 0, stickerCount: 0, mentionedUserIDs: [],
+                                  replyToAuthorID: nil, isEdited: false, isPinned: false, reactions: [])
+        archive.messages = [bob] + texts.enumerated().map { index, item in
             ArchivedMessage(id: "\(index)", channelID: item.0, authorID: "alice", timestamp: start.addingTimeInterval(Double(item.1) * 86400),
                             content: item.2, attachmentCount: 0, stickerCount: 0, mentionedUserIDs: [], replyToAuthorID: nil,
                             isEdited: false, isPinned: false, reactions: [ArchivedReaction(emoji: "😂", emojiKey: "😂", count: item.3)])

@@ -88,13 +88,13 @@ nonisolated struct AwardShow: Sendable {
         var state: TileState
         /// Everyone tied for the award. A pair award's entry holds both people. Empty for a Server Mosts tile.
         var winners: [Leaderboard.Entry]
-        /// Display names of everyone who called it, sorted. Empty until revealed.
-        var correctGuessers: [String]
+        /// Everyone who called it, sorted by name. Empty until revealed.
+        var correctGuessers: [Person]
         /// The stat's top pick and runners-up, for a Server Mosts tile. These skip voting: opening one reveals it.
         var mosts: MostsCard? = nil
         var id: String { award.id }
         var isMosts: Bool { mosts != nil }
-        var guessersLine: String { AwardShow.guessersLine(correctGuessers) }
+        var guessersLine: String { AwardShow.guessersLine(correctGuessers.map(\.name)) }
     }
 
     /// A column on tonight's grid: an award column, the Server Mosts column, or Other, which holds the tiles of
@@ -126,10 +126,16 @@ nonisolated struct AwardShow: Sendable {
 
     static func isMostsID(_ id: String) -> Bool { id.hasPrefix(mostsPrefix) }
 
+    /// Someone on the stage by name, with their user ID for their avatar.
+    struct Person: Identifiable, Hashable, Sendable {
+        var id: String
+        var name: String
+    }
+
     /// The most-predicted pick so far, shown before the reveal.
     struct Tally: Hashable, Sendable {
-        /// Display names of the picks with the most votes, sorted. More than one when tied.
-        var leaders: [String]
+        /// The picks with the most votes, sorted by name. More than one when tied.
+        var leaders: [Person]
         /// Votes each leader got.
         var votes: Int
         /// Votes cast in all.
@@ -289,16 +295,16 @@ nonisolated struct AwardShow: Sendable {
     /// Current votes for the predicting tile: voter → pick.
     var votes: [String: String] { openVotes.mapValues(\.pick) }
 
-    /// Display names of everyone whose vote is in on the predicting tile, in the order their current votes came in (newest last),
+    /// Everyone whose vote is in on the predicting tile, in the order their current votes came in (newest last),
     /// so voters can see theirs land. Empty when no tile is predicting.
-    var votesIn: [String] {
-        openVotes.map { (name: name(of: $0.key), at: $0.value.at) }
-            .sorted { ($0.at, $0.name) < ($1.at, $1.name) }
-            .map(\.name)
+    var votesIn: [Person] {
+        openVotes.map { (person: person($0.key), at: $0.value.at) }
+            .sorted { ($0.at, $0.person.name) < ($1.at, $1.person.name) }
+            .map(\.person)
     }
 
-    /// The newest `limit` names for the stage, and how many earlier ones are left off ("+N more").
-    static func newestVotesIn(_ names: [String], limit: Int) -> (shown: [String], earlier: Int) {
+    /// The newest `limit` voters for the stage, and how many earlier ones are left off ("+N more").
+    static func newestVotesIn<Voter>(_ names: [Voter], limit: Int) -> (shown: [Voter], earlier: Int) {
         (Array(names.suffix(limit)), max(0, names.count - limit))
     }
 
@@ -306,7 +312,7 @@ nonisolated struct AwardShow: Sendable {
         guard predicting != nil, !openVotes.isEmpty else { return nil }
         let counts = Dictionary(grouping: openVotes.values, by: \.pick).mapValues(\.count)
         let top = counts.values.max() ?? 0
-        let leaders = counts.filter { $0.value == top }.keys.map(name(of:)).sorted()
+        let leaders = counts.filter { $0.value == top }.keys.map(person).sorted { ($0.name, $0.id) < ($1.name, $1.id) }
         return Tally(leaders: leaders, votes: top, total: openVotes.count)
     }
 
@@ -322,7 +328,7 @@ nonisolated struct AwardShow: Sendable {
                 let id = award.id
                 guard isOnGrid(id) else { return nil }
                 return Tile(award: award, state: state(of: id), winners: winners[id] ?? [],
-                            correctGuessers: correctGuessers(for: id).map(name(of:)).sorted())
+                            correctGuessers: correctGuessers(for: id).map(person).sorted { ($0.name, $0.id) < ($1.name, $1.id) })
             }
             if tiles.isEmpty { continue }
             if column == .afterHours {
@@ -504,6 +510,8 @@ nonisolated struct AwardShow: Sendable {
 
     /// A user's display name, or the ID when they're unknown.
     func name(of userID: String) -> String { names[userID] ?? userID }
+
+    private func person(_ userID: String) -> Person { Person(id: userID, name: name(of: userID)) }
 
     /// The first mentioned candidate, else the candidate the whole message names. Nil when nobody (or more than one) matches.
     private func candidate(in content: String) -> String? {

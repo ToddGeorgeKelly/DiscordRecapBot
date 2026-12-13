@@ -50,7 +50,11 @@ struct OmitPeopleView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(suggestions, id: \.id) { user in
                         Button { omit(user) } label: {
-                            Label("@\(user.displayName)", systemImage: "person.crop.circle")
+                            Label {
+                                Text("@\(user.displayName)")
+                            } icon: {
+                                AvatarCircle(userID: user.id, name: user.displayName, colorID: user.id, size: 20)
+                            }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 6)
                                 .padding(.horizontal, 8)
@@ -69,6 +73,7 @@ struct OmitPeopleView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 8) {
                     ForEach(omittedUsers, id: \.id) { user in
                         HStack(spacing: 4) {
+                            AvatarCircle(userID: user.id, name: user.displayName, colorID: user.id, size: 20)
                             Text("@\(user.displayName)")
                                 .lineLimit(1)
                             Button("Remove \(user.displayName)", systemImage: "xmark.circle.fill") {
@@ -78,8 +83,9 @@ struct OmitPeopleView: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .padding(.leading, 3)
+                        .padding(.trailing, 10)
                         .background(.tint.opacity(0.15), in: .capsule)
                     }
                 }

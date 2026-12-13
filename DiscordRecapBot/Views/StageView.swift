@@ -203,10 +203,14 @@ private struct StageTile: View {
 
     @ViewBuilder
     private var winners: some View {
-                Text(twemoji: tile.winners.map(\.label).formatted(.list(type: .and)), size: 20)
-                    .font(.system(size: 20, weight: .bold))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                // Faces beside the names, not above, so a full column's short tiles keep their size.
+                HStack(spacing: 8) {
+                    AvatarStack(people: tile.winners.map(AvatarStack.Face.init(entry:)), size: 26)
+                    Text(twemoji: tile.winners.map(\.label).formatted(.list(type: .and)), size: 20)
+                        .font(.system(size: 20, weight: .bold))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
                 Text(twemoji: tile.guessersLine, size: 13)
                     .font(.system(size: 13))
                     .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.5) : .green)
@@ -378,10 +382,13 @@ private struct StageAward: View {
             Text("Who's taking it home? Post your prediction!")
                 .font(.system(size: 44, weight: .semibold))
             if let tally = show.tally {
-                Text(twemoji: "Leading: \(tally.leaders.formatted(.list(type: .and)))", size: 56)
-                    .font(.system(size: 56, weight: .bold))
-                    .foregroundStyle(.yellow)
-                    .contentTransition(.opacity)
+                HStack(spacing: 24) {
+                    AvatarStack(people: tally.leaders.map(AvatarStack.Face.init(person:)), size: 76)
+                    Text(twemoji: "Leading: \(tally.leaders.map(\.name).formatted(.list(type: .and)))", size: 56)
+                        .font(.system(size: 56, weight: .bold))
+                        .foregroundStyle(.yellow)
+                        .contentTransition(.opacity)
+                }
                 Text("\(tally.votes) \(tally.votes == 1 ? "vote" : "votes")\(tally.leaders.count > 1 ? " each" : "") · \(tally.total) \(tally.total == 1 ? "prediction" : "predictions") in")
                     .font(.system(size: 32))
                     .foregroundStyle(.white.opacity(0.7))
@@ -398,9 +405,9 @@ private struct StageAward: View {
     /// Everyone whose vote landed, newest last, so voters can spot theirs. Older names give way to "+N more".
     @ViewBuilder
     private var votesIn: some View {
-        let names = show.votesIn
-        if !names.isEmpty {
-            let (shown, earlier) = AwardShow.newestVotesIn(names, limit: 24)
+        let voters = show.votesIn
+        if !voters.isEmpty {
+            let (shown, earlier) = AwardShow.newestVotesIn(voters, limit: 24)
             VStack(spacing: 10) {
                 Text("Votes in")
                     .font(.system(size: 22, weight: .bold))
@@ -414,13 +421,17 @@ private struct StageAward: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 6)
                     }
-                    ForEach(shown, id: \.self) { name in
-                        Text(twemoji: "✓ \(name)", size: 24)
-                            .font(.system(size: 24, weight: .semibold))
-                            .lineLimit(1)
-                            .frame(maxWidth: 260)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 6)
+                    ForEach(shown) { voter in
+                        HStack(spacing: 10) {
+                            AvatarCircle(userID: voter.id, name: voter.name, colorID: voter.id, size: 34)
+                            Text(twemoji: "✓ \(voter.name)", size: 24)
+                                .font(.system(size: 24, weight: .semibold))
+                                .lineLimit(1)
+                                .frame(maxWidth: 260)
+                        }
+                            .padding(.leading, 5)
+                            .padding(.trailing, 16)
+                            .padding(.vertical, 5)
                             .background(.white.opacity(0.1), in: .capsule)
                             .transition(.scale.combined(with: .opacity))
                     }
@@ -484,9 +495,14 @@ private struct StageAward: View {
                 }
                 .opacity(0.85)
             }
-            Text(twemoji: tile.guessersLine, size: 32)
-                .font(.system(size: 32, weight: .semibold))
-                .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.6) : .green)
+            HStack(spacing: 16) {
+                // The faces of the names the line spells out: all of up to three, else the first two.
+                let guessers = tile.correctGuessers
+                AvatarStack(people: guessers.prefix(guessers.count <= 3 ? 3 : 2).map(AvatarStack.Face.init(person:)), size: 48)
+                Text(twemoji: tile.guessersLine, size: 32)
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(tile.correctGuessers.isEmpty ? .white.opacity(0.6) : .green)
+            }
                 .opacity(phase == .guessers ? 1 : 0)
                 .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
         }
@@ -830,6 +846,40 @@ struct AvatarCircle: View {
     private var user: ArchivedUser? { userID.flatMap { avatars.users[$0] } }
 }
 
+/// A few avatars side by side, overlapping a little, each ringed so they stay apart. Empty draws nothing.
+struct AvatarStack: View {
+    struct Face: Identifiable {
+        /// Nil for a pair, which shows initials.
+        var userID: String?
+        var name: String
+        var id: String
+
+        init(entry: Leaderboard.Entry) {
+            userID = entry.people.count == 1 ? entry.people[0] : nil
+            name = entry.label
+            id = entry.id
+        }
+
+        init(person: AwardShow.Person) {
+            userID = person.id
+            name = person.name
+            id = person.id
+        }
+    }
+
+    let people: [Face]
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: -size * 0.22) {
+            ForEach(people) { face in
+                AvatarCircle(userID: face.userID, name: face.name, colorID: face.id, size: size)
+                    .overlay { Circle().strokeBorder(.black.opacity(0.6), lineWidth: max(1.5, size * 0.05)) }
+            }
+        }
+    }
+}
+
 /// Lays its children out in rows, left to right, wrapping when a row is full; each row is centered.
 private struct FlowLayout: Layout {
     var spacing: CGFloat
@@ -929,9 +979,12 @@ private struct StageHaiku: View {
                         .multilineTextAlignment(.center)
                 }
             }
-            Text(twemoji: "— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .omitted))", size: 34)
-                .font(.system(size: 34))
-                .foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 18) {
+                AvatarCircle(userID: haiku.authorID, name: haiku.author, colorID: haiku.authorID, size: 64)
+                Text(twemoji: "— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .omitted))", size: 34)
+                    .font(.system(size: 34))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
             Text("\(number) / \(of)")
                 .font(.system(size: 24))
                 .foregroundStyle(.white.opacity(0.4))

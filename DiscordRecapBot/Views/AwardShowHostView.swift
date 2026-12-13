@@ -282,7 +282,17 @@ struct AwardShowHostView: View {
             }
             let votes = session.show.votes.sorted { session.show.name(of: $0.key) < session.show.name(of: $1.key) }
             ForEach(votes, id: \.key) { voter, pick in
-                LabeledContent(session.show.name(of: voter), value: session.show.name(of: pick))
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        AvatarCircle(userID: pick, name: session.show.name(of: pick), colorID: pick, size: 20)
+                        Text(session.show.name(of: pick))
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        AvatarCircle(userID: voter, name: session.show.name(of: voter), colorID: voter, size: 20)
+                        Text(session.show.name(of: voter))
+                    }
+                }
             }
         } header: {
             Text("Predictions (\(session.show.votes.count))")
@@ -303,6 +313,9 @@ struct AwardShowHostView: View {
                 Text("Taking predictions").foregroundStyle(.orange)
                 Button("Show") { update { $0.select(tile.id) } }
             case .revealed:
+                if tile.mosts == nil {
+                    ForEach(tile.winners) { PersonAvatar(entry: $0, size: 20) }
+                }
                 Text(twemoji: tile.mosts?.top.label ?? tile.winners.map(\.label).formatted(.list(type: .and)))
                     .foregroundStyle(.secondary)
                 Button("Show") { update { $0.select(tile.id) } }
@@ -318,7 +331,10 @@ struct AwardShowHostView: View {
                     Text("#\(order + 1)").font(.caption.bold()).foregroundStyle(.tint)
                 }
                 Text(haiku.lines.joined(separator: " / ")).italic()
-                Text("— \(haiku.author) · \(haiku.channel)").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    AvatarCircle(userID: haiku.authorID, name: haiku.author, colorID: haiku.authorID, size: 16)
+                    Text("— \(haiku.author) · \(haiku.channel)").font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -403,7 +419,9 @@ struct ShowHostPicker: View {
             if let hostID {
                 LabeledContent("You are") {
                     HStack(spacing: 4) {
-                        Text("@\(users.first { $0.id == hostID }?.displayName ?? hostID)")
+                        let hostName = users.first { $0.id == hostID }?.displayName ?? hostID
+                        AvatarCircle(userID: hostID, name: hostName, colorID: hostID, size: 18)
+                        Text("@\(hostName)")
                             .lineLimit(1)
                         Button("Clear host", systemImage: "xmark.circle.fill") { onChange(nil) }
                             .labelStyle(.iconOnly)
@@ -419,7 +437,11 @@ struct ShowHostPicker: View {
                     .onSubmit { if let first = suggestions.first { pick(first) } }
                 ForEach(suggestions, id: \.id) { user in
                     Button { pick(user) } label: {
-                        Label("@\(user.displayName)", systemImage: "person.crop.circle")
+                        Label {
+                            Text("@\(user.displayName)")
+                        } icon: {
+                            AvatarCircle(userID: user.id, name: user.displayName, colorID: user.id, size: 20)
+                        }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(.rect)
                     }

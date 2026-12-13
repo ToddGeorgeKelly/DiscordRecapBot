@@ -168,7 +168,7 @@ struct AwardCapTests {
         show.receive(authorID: "dana", content: "alice", at: .now)
         show.receive(authorID: "eve", content: "bob", at: .now)
         show.reveal()
-        #expect(show.tile("yapper")?.correctGuessers == ["Eve"])
+        #expect(show.tile("yapper")?.correctGuessers == [.init(id: "eve", name: "Eve")])
     }
 
     @Test func cutAndHiddenAwardsDontUseUpASlot() {

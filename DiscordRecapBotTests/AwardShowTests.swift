@@ -274,7 +274,7 @@ struct AwardShowTests {
         do { let counted = game.receive(authorID: "bob", content: "alice", at: at(1)); #expect(counted) }
         game.reveal()
         do { let counted = game.receive(authorID: "carl", content: "alice", at: at(2)); #expect(counted == false) }
-        #expect(tile("yapper", in: game)?.correctGuessers == ["Bob"])
+        #expect(tile("yapper", in: game)?.correctGuessers == [.init(id: "bob", name: "Bob")])
     }
 
     // MARK: Votes
@@ -358,7 +358,7 @@ struct AwardShowTests {
         game.receive(authorID: "eve", content: "nobody we know", at: at(5))
         game.receive(authorID: "bob", content: "carl", at: at(4)) // a changed vote moves to the end
 
-        #expect(game.votesIn == ["Carl", "Dana", "Bob"])
+        #expect(game.votesIn == [.init(id: "carl", name: "Carl"), .init(id: "dana", name: "Dana"), .init(id: "bob", name: "Bob")])
 
         game.reveal()
         #expect(game.votesIn.isEmpty)
@@ -388,7 +388,7 @@ struct AwardShowTests {
         game.receive(authorID: "dana", content: "alice", at: at(2))
         game.receive(authorID: "eve", content: "dana", at: at(3))
         game.receive(authorID: "fred", content: "bob", at: at(4))
-        #expect(game.tally == AwardShow.Tally(leaders: ["Alice", "Dana"], votes: 2, total: 5))
+        #expect(game.tally == AwardShow.Tally(leaders: [.init(id: "alice", name: "Alice"), .init(id: "dana", name: "Dana")], votes: 2, total: 5))
     }
 
     @Test func aVoteForAnyTiedWinnerIsCorrect() {
@@ -398,7 +398,7 @@ struct AwardShowTests {
         game.receive(authorID: "dana", content: "carl", at: at(1))
         game.receive(authorID: "eve", content: "alice", at: at(2))
         game.reveal()
-        #expect(tile("weekend", in: game)?.correctGuessers == ["Alice", "Dana"])
+        #expect(tile("weekend", in: game)?.correctGuessers == [.init(id: "alice", name: "Alice"), .init(id: "dana", name: "Dana")])
     }
 
     @Test func aVoteForEitherHalfOfTheWinningPairIsCorrect() {
@@ -408,7 +408,7 @@ struct AwardShowTests {
         game.receive(authorID: "dana", content: "<@bob>", at: at(1))
         game.receive(authorID: "eve", content: "carl", at: at(2))
         game.reveal()
-        #expect(tile("duo", in: game)?.correctGuessers == ["Carl", "Dana"])
+        #expect(tile("duo", in: game)?.correctGuessers == [.init(id: "carl", name: "Carl"), .init(id: "dana", name: "Dana")])
     }
 
     // MARK: Guessers line
@@ -439,7 +439,7 @@ struct AwardShowTests {
         #expect(game.scoreboard.map(\.points) == [1])
         game.runAgain("yapper")
         #expect(tile("yapper", in: game)?.state == .notRun)
-        #expect(tile("yapper", in: game)?.correctGuessers == [])
+        #expect(tile("yapper", in: game)?.correctGuessers.isEmpty == true)
         #expect(game.scoreboard.isEmpty)
         do { let counted = game.open("yapper"); #expect(counted) }
         #expect(game.votes.isEmpty, "old votes don't carry over")

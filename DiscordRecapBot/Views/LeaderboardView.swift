@@ -82,10 +82,12 @@ struct LeaderboardView: View {
                 }
             }
             if let winner = award.winner(in: [board]) {
-                Label {
-                    Text(twemoji: winner.label + (winner.detail.map { " · \($0)" } ?? "") + " · " + format(winner.value), size: 17)
-                } icon: {
+                HStack(spacing: 10) {
                     Image(systemName: "trophy.fill").foregroundStyle(.yellow)
+                    if !winner.people.isEmpty {
+                        PersonAvatar(entry: winner, size: 34)
+                    }
+                    Text(twemoji: winner.label + (winner.detail.map { " · \($0)" } ?? "") + " · " + format(winner.value), size: 17)
                 }
                 .font(.title2.weight(.semibold))
                 .padding(.top, 4)
@@ -174,11 +176,14 @@ struct LeaderboardView: View {
 
     private func row(rank: Int, _ entry: Leaderboard.Entry) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: entry.people.isEmpty ? .firstTextBaseline : .center) {
                 Text("\(rank).")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 36, alignment: .trailing)
+                if !entry.people.isEmpty {
+                    PersonAvatar(entry: entry, size: 24)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(twemoji: entry.label)
                     if let detail = entry.detail, !detail.isEmpty {
@@ -195,6 +200,18 @@ struct LeaderboardView: View {
 
     private func format(_ value: Double) -> String {
         value == value.rounded() ? Int(value).formatted() : value.formatted(.number.precision(.fractionLength(1)))
+    }
+}
+
+/// The avatar for a board row about people: the person's picture, or initials for a pair. Colored by the
+/// person (not a message's ID) so they look the same everywhere.
+struct PersonAvatar: View {
+    let entry: Leaderboard.Entry
+    let size: CGFloat
+
+    var body: some View {
+        let single = entry.people.count == 1 ? entry.people[0] : nil
+        AvatarCircle(userID: single, name: entry.label, colorID: single ?? entry.id, size: size)
     }
 }
 

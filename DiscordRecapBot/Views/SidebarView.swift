@@ -157,12 +157,19 @@ struct SidebarView: View {
         ForEach(awards) { award in
             VStack(alignment: .leading, spacing: 2) {
                 Text(twemoji: "\(award.emoji)  \(award.name)")
-                Text(award.winner(in: boards)?.label ?? "No winner yet")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    if let winner = award.winner(in: boards), !winner.people.isEmpty {
+                        PersonAvatar(entry: winner, size: 14)
+                    }
+                    Text(award.winner(in: boards)?.label ?? "No winner yet")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .tag(SidebarItem(guildID: guildID, page: .award(award.id)))
         }
+        .environment(\.stageAvatars, StageAvatars(guildID: guildID, users: model.results[guildID]?.archive.users ?? [:],
+                                                   cache: .standard))
     }
 
     private func group<Content: View>(_ title: String, guildID: String, openByDefault: Bool,

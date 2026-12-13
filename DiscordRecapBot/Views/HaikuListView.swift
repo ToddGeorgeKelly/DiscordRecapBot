@@ -35,9 +35,12 @@ struct HaikuListView: View {
                     Text(twemoji: line, size: 15).font(.title3).italic()
                 }
             }
-            Text(twemoji: "— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .shortened))", size: 12)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                AvatarCircle(userID: haiku.authorID, name: haiku.author, colorID: haiku.authorID, size: 24)
+                Text(twemoji: "— \(haiku.author) · \(haiku.channel) · \(haiku.date.formatted(date: .abbreviated, time: .shortened))", size: 12)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

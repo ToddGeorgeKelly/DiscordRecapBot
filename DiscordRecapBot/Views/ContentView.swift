@@ -46,67 +46,71 @@ struct ContentView: View {
             SidebarView(model: model, selection: $selection)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320)
         } detail: {
-            if selection?.page == .omitted, let results, let guildID = selection?.guildID {
-                OmitPeopleView(users: Array(results.archive.users.values), omitted: results.omitted,
-                               formerMemberCount: results.archive.memberIDs == nil ? nil : results.archive.formerMemberIDs.count,
-                               omitsFormerMembers: results.omitsFormerMembers,
-                               onToggleFormerMembers: { model.setOmitsFormerMembers($0, guildID: guildID) }) {
-                    model.setOmitted($0, guildID: guildID)
-                }
-            } else if selection?.page == .manageAwards, let results, let guildID = selection?.guildID {
-                ManageAwardsView(awards: results.awards + results.afterHoursAwards, boards: results.boards + results.afterHoursBoards,
-                                 settings: results.awardSettings) {
-                    model.setAwardSettings($0, guildID: guildID)
-                }
-            } else if selection?.page == .customAwards, let results, let guildID = selection?.guildID {
-                CustomAwardsView(settings: results.customAwards, channels: results.archive.channels,
-                                 suggestedEmoji: results.boards.first { $0.id == "topReactionEmojis" }?.entries.prefix(30).map(\.id) ?? []) {
-                    model.setCustomAwards($0, guildID: guildID)
-                }
-            } else if selection?.page == .awardShow, let results, let guildID = selection?.guildID {
-                AwardShowHostView(model: model, guildID: guildID, serverName: results.archive.guildName)
-            } else if selection?.page == .nsfwChannels, let results, let guildID = selection?.guildID {
-                NSFWChannelsView(channels: results.archive.channels, selected: results.nsfwChannelIDs,
-                                 isOverridden: results.nsfwOverride != nil) {
-                    model.setNSFWChannels($0, guildID: guildID)
-                }
-            } else if selection?.page == .serverMosts, let results, let guildID = selection?.guildID {
-                ServerMostsView(mosts: results.serverMosts,
-                                gamesNotice: GamesNotice(roles: results.archive.roles, gameRoleIDs: results.gameRoleIDs),
-                                isRefreshingRoles: model.refreshingRoles.contains(guildID),
-                                channels: results.archive.channels, excludedChannelIDs: results.mostsExcludedChannelIDs,
-                                onRefreshRoles: { model.refreshRoles(guildID: guildID) },
-                                onShowGameRoles: { selection = SidebarItem(guildID: guildID, page: .gameRoles) },
-                                onExcludeChannels: { model.setMostsExcludedChannels($0, guildID: guildID) })
-            } else if selection?.page == .gameRoles, let results, let guildID = selection?.guildID {
-                GameRolesView(rows: GameRoleRow.rows(in: results.archive), hasRoles: results.archive.roles != nil,
-                              selected: results.gameRoleIDs, isRefreshing: model.refreshingRoles.contains(guildID),
-                              onRefresh: { model.refreshRoles(guildID: guildID) }) {
-                    model.setGameRoles($0, guildID: guildID)
-                }
-            } else if selection?.page == .likes, let results, let guildID = selection?.guildID {
-                LikesView(rule: results.likeRule, canCountPeople: LikeRule.canCountPeople(in: results.archive),
-                          emojiOptions: LikeRule.reactionOptions(in: results.archive),
-                          preview: results.mostLiked.top(3, hiding: results.hidden)) {
-                    model.setLikeRule($0, guildID: guildID)
-                }
+            detail
                 .environment(\.stageAvatars, avatars)
-            } else if selection?.page == .haikus, let results {
-                HaikuListView(haikus: results.haikus)
-            } else if let board = selectedBoard {
-                // New identity per selection so the Most/Least toggle resets to the award's direction.
-                LeaderboardView(board: board, award: selectedAward,
-                                singleMessages: results?.boards.first { $0.id == selectedAward?.singleMessageBoardID },
-                                topMentioners: topMentioners(on: board),
-                                likedMessages: winningMessages(on: board), likeRule: results?.mostLiked.rule ?? LikeRule())
-                    .id(selection)
-                    .environment(\.stageAvatars, avatars)
-            } else if model.savedServers.isEmpty {
-                SetupGuideView()
-            } else {
-                ContentUnavailableView("Pick an award", systemImage: "trophy",
-                                       description: Text("Choose an award or stat on the left to see who's on top (or bottom)."))
+        }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        if selection?.page == .omitted, let results, let guildID = selection?.guildID {
+            OmitPeopleView(users: Array(results.archive.users.values), omitted: results.omitted,
+                           formerMemberCount: results.archive.memberIDs == nil ? nil : results.archive.formerMemberIDs.count,
+                           omitsFormerMembers: results.omitsFormerMembers,
+                           onToggleFormerMembers: { model.setOmitsFormerMembers($0, guildID: guildID) }) {
+                model.setOmitted($0, guildID: guildID)
             }
+        } else if selection?.page == .manageAwards, let results, let guildID = selection?.guildID {
+            ManageAwardsView(awards: results.awards + results.afterHoursAwards, boards: results.boards + results.afterHoursBoards,
+                             settings: results.awardSettings) {
+                model.setAwardSettings($0, guildID: guildID)
+            }
+        } else if selection?.page == .customAwards, let results, let guildID = selection?.guildID {
+            CustomAwardsView(settings: results.customAwards, channels: results.archive.channels,
+                             suggestedEmoji: results.boards.first { $0.id == "topReactionEmojis" }?.entries.prefix(30).map(\.id) ?? []) {
+                model.setCustomAwards($0, guildID: guildID)
+            }
+        } else if selection?.page == .awardShow, let results, let guildID = selection?.guildID {
+            AwardShowHostView(model: model, guildID: guildID, serverName: results.archive.guildName)
+        } else if selection?.page == .nsfwChannels, let results, let guildID = selection?.guildID {
+            NSFWChannelsView(channels: results.archive.channels, selected: results.nsfwChannelIDs,
+                             isOverridden: results.nsfwOverride != nil) {
+                model.setNSFWChannels($0, guildID: guildID)
+            }
+        } else if selection?.page == .serverMosts, let results, let guildID = selection?.guildID {
+            ServerMostsView(mosts: results.serverMosts,
+                            gamesNotice: GamesNotice(roles: results.archive.roles, gameRoleIDs: results.gameRoleIDs),
+                            isRefreshingRoles: model.refreshingRoles.contains(guildID),
+                            channels: results.archive.channels, excludedChannelIDs: results.mostsExcludedChannelIDs,
+                            onRefreshRoles: { model.refreshRoles(guildID: guildID) },
+                            onShowGameRoles: { selection = SidebarItem(guildID: guildID, page: .gameRoles) },
+                            onExcludeChannels: { model.setMostsExcludedChannels($0, guildID: guildID) })
+        } else if selection?.page == .gameRoles, let results, let guildID = selection?.guildID {
+            GameRolesView(rows: GameRoleRow.rows(in: results.archive), hasRoles: results.archive.roles != nil,
+                          selected: results.gameRoleIDs, isRefreshing: model.refreshingRoles.contains(guildID),
+                          onRefresh: { model.refreshRoles(guildID: guildID) }) {
+                model.setGameRoles($0, guildID: guildID)
+            }
+        } else if selection?.page == .likes, let results, let guildID = selection?.guildID {
+            LikesView(rule: results.likeRule, canCountPeople: LikeRule.canCountPeople(in: results.archive),
+                      emojiOptions: LikeRule.reactionOptions(in: results.archive),
+                      preview: results.mostLiked.top(3, hiding: results.hidden)) {
+                model.setLikeRule($0, guildID: guildID)
+            }
+        } else if selection?.page == .haikus, let results {
+            HaikuListView(haikus: results.haikus)
+        } else if let board = selectedBoard {
+            // New identity per selection so the Most/Least toggle resets to the award's direction.
+            LeaderboardView(board: board, award: selectedAward,
+                            singleMessages: results?.boards.first { $0.id == selectedAward?.singleMessageBoardID },
+                            topMentioners: topMentioners(on: board),
+                            likedMessages: winningMessages(on: board), likeRule: results?.mostLiked.rule ?? LikeRule())
+                .id(selection)
+        } else if model.savedServers.isEmpty {
+            SetupGuideView()
+        } else {
+            ContentUnavailableView("Pick an award", systemImage: "trophy",
+                                   description: Text("Choose an award or stat on the left to see who's on top (or bottom)."))
         }
     }
 }

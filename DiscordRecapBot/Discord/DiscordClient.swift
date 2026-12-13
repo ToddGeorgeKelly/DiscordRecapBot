@@ -125,6 +125,11 @@ nonisolated final class DiscordClient: Sendable {
         }
     }
 
+    /// One message, as it is now: its file and preview links are fresh.
+    func message(channelID: String, messageID: String) async throws -> DiscordMessage {
+        try await get("channels/\(channelID)/messages/\(messageID)")
+    }
+
     /// Everyone who reacted to a message with one emoji.
     func reactors(channelID: String, messageID: String, emojiKey: String) async throws -> [DiscordUser] {
         let encoded = emojiKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ":_-"))) ?? emojiKey

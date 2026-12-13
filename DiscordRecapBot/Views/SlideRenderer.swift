@@ -3,10 +3,12 @@ import SwiftUI
 /// Draws a stage slide as a 1920×1080 PNG to post in the post channel: the stage as it stands in `session`,
 /// fully settled (no drumroll, confetti, or controls), with cached avatars and initials for the rest.
 enum SlideRenderer {
-    static func png(of session: ShowSession, serverName: String, avatars: StageAvatars) async -> Data? {
+    /// GIFs are drawn as their first frame, from `gifs` when they're already downloaded.
+    static func png(of session: ShowSession, serverName: String, avatars: StageAvatars, gifs: GIFCache? = nil) async -> Data? {
         let renderer = ImageRenderer(content: StageContent(session: session, serverName: serverName)
             .frame(width: StageView.size.width, height: StageView.size.height)
             .environment(\.stageAvatars, avatars)
+            .environment(\.stageGIFs, gifs)
             .environment(\.stageIsSnapshot, true))
         renderer.proposedSize = ProposedViewSize(StageView.size)
         renderer.scale = 1

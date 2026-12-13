@@ -113,18 +113,41 @@ nonisolated struct SlidePost: Identifiable, Sendable {
             return "\(tile.award.emoji) **\(tile.award.name)** — \(tile.award.goesTo). Who's taking it home? Post your prediction!"
         case .awardRevealed:
             guard let tile else { return "" }
+            let show = session.show
             if let card = tile.mosts {
                 let value = card.stat?.valueLabel(card.top.value) ?? AwardShow.format(card.top.value)
-                return "\(tile.award.emoji) **\(tile.award.name)**: **\(card.top.label)** (\(value))"
+                let headline = "\(tile.award.emoji) **\(tile.award.name)**: **\(card.top.label)** (\(value))"
+                // Bare links, so Discord plays each GIF under the slide.
+                let links = [("", show.gif(for: card.top, on: tile)?.link)]
+                    + card.runnersUp.enumerated().map { index, entry in
+                        ("\(index + 2)\(MostsCard.ordinalSuffix(index + 2)): ", show.gif(for: entry, on: tile)?.link)
+                    }
+                return ([headline] + Self.gifLines(links.compactMap { prefix, link in link.map { (prefix, $0) } }))
+                    .joined(separator: "\n")
             }
             let winners = tile.winners.map(\.label).formatted(.list(type: .and))
-            return "\(tile.award.emoji) **\(tile.award.name)** goes to **\(winners)**!\n\(tile.guessersLine)"
+            let headline = "\(tile.award.emoji) **\(tile.award.name)** goes to **\(winners)**!\n\(tile.guessersLine)"
+            let links = tile.winners.map { ("\($0.label)’s go-to GIF: ", show.gif(for: $0, on: tile)?.link) }
+                + show.runnersUp(for: tile.id).map { ("\($0.label): ", show.gif(for: $0, on: tile)?.link) }
+            return ([headline] + Self.gifLines(links.compactMap { prefix, link in link.map { (prefix, $0) } }))
+                .joined(separator: "\n")
         case .haiku:
             guard let haiku else { return "" }
             return "🌸 An accidental haiku by **\(haiku.author)**"
         case .scoreboard:
             return "🔮 **Prediction Scoreboard**"
         }
+    }
+}
+
+nonisolated extension SlidePost {
+    /// Discord plays at most this many link previews under one message.
+    static let maxGIFLinks = 5
+
+    /// One line per GIF link, as `prefix + link`: the first `maxGIFLinks` distinct links, in order.
+    static func gifLines(_ links: [(String, String)]) -> [String] {
+        var seen = Set<String>()
+        return links.filter { seen.insert($0.1).inserted }.prefix(maxGIFLinks).map { $0.0 + $0.1 }
     }
 }
 

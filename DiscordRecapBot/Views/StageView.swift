@@ -21,6 +21,7 @@ struct StageView: View {
         .background(.black)
         .environment(\.stageAvatars, StageAvatars(guildID: guildID, users: model.results[guildID]?.archive.users ?? [:],
                                                    cache: .standard))
+        .environment(\.stageGIFs, model.gifCache())
         .environment(\.stageIsRevealing, model.isRevealing(guildID: guildID))
         .navigationTitle("\(serverName) · Stage")
         .focusable()
@@ -75,7 +76,7 @@ struct StageContent: View {
             StageGrid(show: session.show, serverName: serverName, update: update)
         case .award:
             if let tile = session.currentTile, let card = tile.mosts {
-                StageMosts(tile: tile, card: card, update: update)
+                StageMosts(tile: tile, card: card, show: session.show, update: update)
             } else if let tile = session.currentTile {
                 StageAward(tile: tile, show: session.show, update: update)
             }
@@ -430,11 +431,27 @@ private struct StageAward: View {
         }
     }
 
+    /// Reaction GIF Dispenser shows each person's go-to GIF with them.
+    private var playsGIFs: Bool { show.playsGIFs(tile) }
+
     private var reveal: some View {
         VStack(spacing: 28) {
             HStack(alignment: .top, spacing: 64) {
                 ForEach(tile.winners) { winner in
-                    StagePerson(entry: winner, size: tile.winners.count > 2 ? 140 : 180, nameSize: 48, highlight: true)
+                    if playsGIFs {
+                        // The GIF beside the winner, smaller when several share the award.
+                        let isShared = tile.winners.count > 1
+                        HStack(spacing: 32) {
+                            StagePerson(entry: winner, size: isShared ? 110 : 140, nameSize: isShared ? 36 : 44, highlight: true)
+                                .frame(maxWidth: isShared ? 260 : 400)
+                                .fixedSize(horizontal: true, vertical: false)
+                            StageGIF(ref: show.gif(for: winner, on: tile), width: isShared ? 300 : 440, height: isShared ? 169 : 248)
+                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.yellow, lineWidth: 4) }
+                                .shadow(color: .yellow.opacity(0.35), radius: 24)
+                        }
+                    } else {
+                        StagePerson(entry: winner, size: tile.winners.count > 2 ? 140 : 180, nameSize: 48, highlight: true)
+                    }
                 }
             }
             let runnersUp = show.runnersUp(for: tile.id)
@@ -442,9 +459,14 @@ private struct StageAward: View {
                 HStack(alignment: .top, spacing: 48) {
                     ForEach(Array(runnersUp.enumerated()), id: \.element.id) { index, entry in
                         let shown = phase >= .runnersUp(index + 1)
-                        StagePerson(entry: entry, size: 90, nameSize: 24, highlight: false)
-                            .opacity(shown ? 1 : 0)
-                            .offset(x: shown || reduceMotion ? 0 : 80)
+                        VStack(spacing: 10) {
+                            StagePerson(entry: entry, size: playsGIFs ? 64 : 90, nameSize: 24, highlight: false)
+                            if playsGIFs {
+                                StageGIF(ref: show.gif(for: entry, on: tile), width: 220, height: 124)
+                            }
+                        }
+                        .opacity(shown ? 1 : 0)
+                        .offset(x: shown || reduceMotion ? 0 : 80)
                     }
                 }
                 .opacity(0.85)
@@ -464,14 +486,17 @@ private struct StageAward: View {
 private struct StageMosts: View {
     let tile: AwardShow.Tile
     let card: MostsCard
+    let show: AwardShow
     let update: (_ change: (inout ShowSession) -> Void) -> Void
     @Environment(\.stageIsSnapshot) private var isSnapshot
 
     private var isEmoji: Bool { card.stat == .mostUsedEmoji }
+    /// Most-posted GIF plays the GIFs themselves.
+    private var isGIF: Bool { show.playsGIFs(tile) }
 
     var body: some View {
         VStack(spacing: 14) {
-            EmojiImage(tile.award.emoji, size: 110)
+            EmojiImage(tile.award.emoji, size: isGIF ? 64 : 110)
             Text(twemoji: tile.award.name, size: 72)
                 .font(.system(size: 72, weight: .heavy))
                 .multilineTextAlignment(.center)
@@ -487,7 +512,7 @@ private struct StageMosts: View {
                         runnerUp(rank: index + 2, entry)
                     }
                 }
-                .padding(.top, 28)
+                .padding(.top, isGIF ? 16 : 28)
             }
             Spacer(minLength: 8)
             HStack {
@@ -506,7 +531,16 @@ private struct StageMosts: View {
     /// The top pick: the emoji itself for Most-used emoji (with a custom emoji's `:name:`), else its label.
     private var top: some View {
         VStack(spacing: 12) {
-            if isEmoji {
+            if isGIF {
+                StageGIF(ref: show.gif(for: card.top, on: tile), width: 560, height: 315)
+                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.yellow, lineWidth: 5) }
+                    .shadow(color: .yellow.opacity(0.4), radius: 30)
+                Text(twemoji: card.top.label, size: 48)
+                    .font(.system(size: 48, weight: .heavy))
+                    .foregroundStyle(.yellow)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            } else if isEmoji {
                 MostsEmoji(entry: card.top, size: 200)
                     .shadow(color: .yellow.opacity(0.4), radius: 30)
                 if CustomEmoji(entryID: card.top.id) != nil {
@@ -522,7 +556,7 @@ private struct StageMosts: View {
                     .shadow(color: .yellow.opacity(0.35), radius: 24)
             }
             Text(valueLabel(card.top.value))
-                .font(.system(size: 40, weight: .semibold))
+                .font(.system(size: isGIF ? 32 : 40, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.8))
         }
     }
@@ -530,10 +564,15 @@ private struct StageMosts: View {
     private func runnerUp(rank: Int, _ entry: Leaderboard.Entry) -> some View {
         VStack(spacing: 10) {
             // "2nd", not "#2", which reads like a channel name.
-            Text("\(rank)" + Self.ordinalSuffix(rank))
+            Text("\(rank)" + MostsCard.ordinalSuffix(rank))
                 .font(.system(size: 22, weight: .bold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.5))
-            if isEmoji {
+            if isGIF {
+                StageGIF(ref: show.gif(for: entry, on: tile), width: 264, height: 150)
+                Text(twemoji: entry.label, size: 22)
+                    .font(.system(size: 22, weight: .semibold))
+                    .lineLimit(1)
+            } else if isEmoji {
                 MostsEmoji(entry: entry, size: 72)
                 if CustomEmoji(entryID: entry.id) != nil {
                     Text(entry.label).font(.system(size: 20)).lineLimit(1)
@@ -550,19 +589,9 @@ private struct StageMosts: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .lineLimit(1)
         }
-        .padding(18)
+        .padding(isGIF ? 14 : 18)
         .frame(width: 300)
         .background(.white.opacity(0.07), in: .rect(cornerRadius: 18))
-    }
-
-    static func ordinalSuffix(_ rank: Int) -> String {
-        if (11...13).contains(rank % 100) { return "th" }
-        return switch rank % 10 {
-        case 1: "st"
-        case 2: "nd"
-        case 3: "rd"
-        default: "th"
-        }
     }
 
     private func valueLabel(_ value: Double) -> String {
@@ -925,6 +954,36 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Most-posted GIF reveal") {
+    var session = StagePreviewData.session(mosts: [StagePreviewData.gifBoard], gifs: StagePreviewData.showGIFs)
+    session.select("mosts-topGIFs")
+    return StageContent(session: session, serverName: "The Group Chat")
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Most-posted GIF reveal, as posted") {
+    var session = StagePreviewData.session(mosts: [StagePreviewData.gifBoard], gifs: StagePreviewData.showGIFs)
+    session.select("mosts-topGIFs")
+    return StageContent(session: session, serverName: "The Group Chat")
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("GIF award reveal") {
+    StageContent(session: StagePreviewData.session(revealing: "gif", gifs: StagePreviewData.showGIFs), serverName: "The Group Chat")
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("GIF award reveal, as posted") {
+    StageContent(session: StagePreviewData.session(revealing: "gif", gifs: StagePreviewData.showGIFs), serverName: "The Group Chat")
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
 #Preview("Predicting") {
     StageContent(session: StagePreviewData.session(predicting: "yapper", voters: 3), serverName: "The Group Chat")
         .frame(width: 1920, height: 1080)
@@ -968,8 +1027,8 @@ enum StagePreviewData {
         return session
     }
 
-    /// `mosts` fills the Server Mosts column.
-    static func session(revealing awardID: String? = nil, mosts: [Leaderboard] = []) -> ShowSession {
+    /// `mosts` fills the Server Mosts column; `gifs` are what the GIF slides play.
+    static func session(revealing awardID: String? = nil, mosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs()) -> ShowSession {
         let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
         var users: [String: ArchivedUser] = [:]
         for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
@@ -980,7 +1039,7 @@ enum StagePreviewData {
                         })
         }
         var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
-                                                  serverMosts: mosts), haikus: [])
+                                                  serverMosts: mosts, gifs: gifs), haikus: [])
         if let awardID {
             session.select(awardID)
             session.enterPrediction(voterID: "bob", text: "alice")

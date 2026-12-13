@@ -20,6 +20,17 @@ nonisolated struct MostsCard: Hashable, Sendable {
         self.top = top
         self.runnersUp = Array(board.entries.dropFirst().prefix(runnersUp))
     }
+
+    /// "st", "nd", "rd", or "th" after a rank.
+    static func ordinalSuffix(_ rank: Int) -> String {
+        if (11...13).contains(rank % 100) { return "th" }
+        return switch rank % 10 {
+        case 1: "st"
+        case 2: "nd"
+        case 3: "rd"
+        default: "th"
+        }
+    }
 }
 
 nonisolated extension ServerMosts.Stat {

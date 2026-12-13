@@ -97,7 +97,7 @@ nonisolated struct ServerResults: Sendable {
     func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil) -> AwardShow {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
                              awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson,
-                             serverMosts: serverMosts.stats)
+                             serverMosts: serverMosts.stats, gifs: serverMosts.gifs)
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }
@@ -471,6 +471,11 @@ final class RecapModel {
         guard let results = results[guildID] else { return }
         let show = results.makeShow(hostID: showHostID(guildID: guildID) ?? "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID))
         shows[guildID] = ShowSession(show: show, haikus: results.haikus)
+        // Download the GIF slides' GIFs now, so their reveals don't wait on them.
+        gifPrefetches[guildID]?.cancel()
+        let refs = show.gifsToPrefetch
+        let cache = gifCache()
+        gifPrefetches[guildID] = Task { await cache.prefetch(refs) }
         slidePosters[guildID]?.stop()
         slidePosters[guildID] = nil
         pausedPosts.remove(guildID)
@@ -588,13 +593,29 @@ final class RecapModel {
         }
     }
 
+    /// Running downloads of each server's show GIFs.
+    @ObservationIgnored private var gifPrefetches: [String: Task<Void, Never>] = [:]
+
+    /// The show's GIF cache. With the bot token it can fetch the messages that posted GIFs, for fresh links;
+    /// without it only Giphy and direct links download.
+    func gifCache() -> GIFCache {
+        var cache = GIFCache(directory: GIFCache.standardDirectory, makeStill: GIFCache.videoStill)
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !token.isEmpty {
+            let client = DiscordClient(token: token)
+            cache.fetchMessage = { try await client.message(channelID: $0, messageID: $1) }
+        }
+        return cache
+    }
+
     private func makeSlidePoster(guildID: String, token: String) -> SlidePoster {
         let client = DiscordClient(token: token)
         return SlidePoster(render: { [weak self] post in
             guard let self else { return nil }
             let archive = results[guildID]?.archive
             return await SlideRenderer.png(of: post.session, serverName: archive?.guildName ?? "Server",
-                                           avatars: StageAvatars(guildID: guildID, users: archive?.users ?? [:], cache: .standard))
+                                           avatars: StageAvatars(guildID: guildID, users: archive?.users ?? [:], cache: .standard),
+                                           gifs: gifCache())
         }, upload: { channelID, png, filename, content in
             try await client.postImage(channelID: channelID, png: png, filename: filename, content: content)
         })

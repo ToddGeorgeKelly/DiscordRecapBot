@@ -172,6 +172,8 @@ nonisolated struct AwardShow: Sendable {
     private var capped: [AwardCap.Capped] = []
     /// Server Mosts stats with data, one tile each.
     private let mostsBoards: [Leaderboard]
+    /// The GIFs the GIF slides play.
+    private let gifs: ShowGIFs
     private let candidates: [Candidate]
     private let hostID: String
     private let botIDs: Set<String>
@@ -190,8 +192,9 @@ nonisolated struct AwardShow: Sendable {
     /// `serverMosts` is `ServerMosts.stats`: one Server Mosts tile per board.
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
          awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil,
-         serverMosts: [Leaderboard] = []) {
+         serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs()) {
         self.boards = boards + afterHoursBoards
+        self.gifs = gifs
         mostsBoards = serverMosts.filter { !$0.entries.isEmpty }
         self.awardSettings = awardSettings
         self.maxAwardsPerPerson = maxAwardsPerPerson
@@ -381,6 +384,37 @@ nonisolated struct AwardShow: Sendable {
         case .leastAllowingZero: board.entries.reversed()
         }
         return Array(ordered.filter { !winnerIDs.contains($0.id) && out.isDisjoint(with: $0.people) }.prefix(count))
+    }
+
+    // MARK: GIFs
+
+    /// Reaction GIF Dispenser, whose reveal plays each person's go-to GIF.
+    static let gifAwardID = "gif"
+
+    /// Whether a tile's reveal plays GIFs: Most-posted GIF, and Reaction GIF Dispenser.
+    func playsGIFs(_ tile: Tile) -> Bool {
+        tile.mosts?.stat == .topGIFs || tile.id == Self.gifAwardID
+    }
+
+    /// The GIF to play next to a row on a GIF slide: the row's own GIF on Most-posted GIF, the person's go-to GIF
+    /// on Reaction GIF Dispenser. Nil on other tiles, or when there's none.
+    func gif(for entry: Leaderboard.Entry, on tile: Tile) -> GIFRef? {
+        if tile.mosts?.stat == .topGIFs { return gifs.byKey[entry.id] }
+        guard tile.id == Self.gifAwardID else { return nil }
+        return gifs.byPerson[entry.people.first ?? entry.id]
+    }
+
+    /// Every GIF tonight's GIF slides could play, in grid order without repeats, so they can be downloaded before
+    /// they're revealed.
+    var gifsToPrefetch: [GIFRef] {
+        var refs: [GIFRef] = []
+        for tile in tiles.flatMap(\.tiles) where playsGIFs(tile) {
+            let entries = tile.mosts.map { [$0.top] + $0.runnersUp } ?? tile.winners + runnersUp(for: tile.id)
+            for entry in entries {
+                if let ref = gif(for: entry, on: tile), !refs.contains(where: { $0.key == ref.key }) { refs.append(ref) }
+            }
+        }
+        return refs
     }
 
     /// Who the limit kicked in for, as "Alice: kept 3 of 5", in the order they were capped.

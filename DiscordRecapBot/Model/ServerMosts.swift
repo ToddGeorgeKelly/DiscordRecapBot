@@ -46,6 +46,8 @@ nonisolated struct ServerMosts: Hashable, Sendable {
     /// The two halves of Most-used emoji: emoji typed in messages, and reactions.
     private(set) var typedEmoji: Leaderboard?
     private(set) var reactionEmoji: Leaderboard?
+    /// The GIFs behind Most-posted GIF's rows and each person's go-to GIF, for the show's GIF slides.
+    private(set) var gifs = ShowGIFs()
 
     func board(_ stat: Stat) -> Leaderboard? {
         stats.first { $0.id == stat.rawValue }
@@ -64,6 +66,7 @@ nonisolated struct ServerMosts: Hashable, Sendable {
     init(counts: Counts, gameRoleIDs: Set<String>, excludedChannelIDs: Set<String>) {
         typedEmoji = counts.typedEmoji
         reactionEmoji = counts.reactionEmoji
+        gifs = counts.gifs
         func games(_ values: [String: Int]) -> [Leaderboard.Entry] {
             gameRoleIDs.compactMap { id in
                 counts.roleNames[id].map { Leaderboard.Entry(id: id, label: $0, value: Double(values[id] ?? 0)) }
@@ -114,6 +117,7 @@ nonisolated extension ServerMosts {
         fileprivate var busiestMonth: Leaderboard?
         fileprivate var topSites: Leaderboard?
         fileprivate var topGIFs: Leaderboard?
+        fileprivate var gifs = ShowGIFs()
         fileprivate var topWords: Leaderboard?
         fileprivate var channelMessages: [String: Int] = [:]
         fileprivate var channelNames: [String: String] = [:]
@@ -133,6 +137,10 @@ nonisolated extension ServerMosts {
             var months: [String: (count: Int, date: Date)] = [:]
             var sites: [String: Int] = [:]
             var gifs: [String: GIFTally] = [:]
+            /// Each person's posts of each GIF, and when they first posted it.
+            var personGIFs: [String: [String: (count: Int, first: Date)]] = [:]
+            /// Each person's earliest unnamed GIF upload, for someone who never posted a GIF that can be told apart.
+            var firstUploads: [String: (ref: GIFRef, date: Date)] = [:]
             var words: [String: Int] = [:]
 
             for message in archive.messages {
@@ -167,8 +175,17 @@ nonisolated extension ServerMosts {
                 for host in ServerMosts.linkedHosts(in: message) {
                     sites[host, default: 0] += 1
                 }
+                let source = GIFSource(channelID: message.channelID, messageID: message.id)
                 for gif in ServerMosts.gifs(in: message) {
-                    gifs[gif.key, default: GIFTally(label: gif.label, isGeneric: gif.isGeneric, link: gif.link)].add(gif)
+                    gifs[gif.key, default: GIFTally(label: gif.label, isGeneric: gif.isGeneric, link: gif.link)].add(gif, from: source)
+                    let mine = personGIFs[message.authorID, default: [:]][gif.key]
+                    personGIFs[message.authorID, default: [:]][gif.key] =
+                        ((mine?.count ?? 0) + 1, min(mine?.first ?? message.timestamp, message.timestamp))
+                }
+                if let upload = ServerMosts.unnamedUpload(in: message),
+                   firstUploads[message.authorID].map({ message.timestamp < $0.date }) ?? true {
+                    firstUploads[message.authorID] = (GIFRef(key: "upload:\(message.id)", label: upload, link: nil, sources: [source]),
+                                                      message.timestamp)
                 }
                 for word in ServerMosts.words(in: content) {
                     words[word, default: 0] += 1
@@ -198,6 +215,21 @@ nonisolated extension ServerMosts {
             topGIFs = ServerMosts.board(.topGIFs, gifs.map {
                 Leaderboard.Entry(id: $0.key, label: $0.value.label, value: Double($0.value.count), detail: $0.value.link)
             })
+            if let topGIFs {
+                for entry in topGIFs.entries { self.gifs.byKey[entry.id] = gifs[entry.id]?.ref(key: entry.id) }
+            }
+            for (person, counts) in personGIFs {
+                // Most posts, then the one they posted first, then by key so it's always the same.
+                let best = counts.max { one, other in
+                    if one.value.count != other.value.count { return one.value.count < other.value.count }
+                    if one.value.first != other.value.first { return one.value.first > other.value.first }
+                    return one.key > other.key
+                }
+                if let best { self.gifs.byPerson[person] = gifs[best.key]?.ref(key: best.key) }
+            }
+            for (person, upload) in firstUploads where self.gifs.byPerson[person] == nil {
+                self.gifs.byPerson[person] = upload.ref
+            }
             topWords = ServerMosts.board(.topWords, words.map { Leaderboard.Entry(id: $0.key, label: $0.key, value: Double($0.value)) })
 
             channelNames = Dictionary(archive.channels.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -229,12 +261,22 @@ nonisolated extension ServerMosts {
         var isGeneric: Bool
         var link: String?
         var count = 0
+        /// The first few messages that posted it, so the show can fetch it again.
+        var sources: [GIFSource] = []
+
+        /// The most messages kept per GIF, in case the first ones were deleted.
+        static let maxSources = 3
 
         /// Counts one more post, and takes a better name or link than the first post had.
-        mutating func add(_ gif: FoundGIF) {
+        mutating func add(_ gif: FoundGIF, from source: GIFSource) {
             count += 1
             if isGeneric && !gif.isGeneric { (label, isGeneric) = (gif.label, false) }
             if link == nil { link = gif.link }
+            if sources.count < Self.maxSources { sources.append(source) }
+        }
+
+        func ref(key: String) -> GIFRef {
+            GIFRef(key: key, label: label, link: link, sources: sources)
         }
     }
 
@@ -374,6 +416,20 @@ nonisolated extension ServerMosts {
             add(FoundGIF(key: "file:\(name)", label: file.filename))
         }
         return found
+    }
+
+    /// The file name of the first unnamed uploaded GIF in a message (like "image.gif"), which `gifs(in:)` leaves out
+    /// because every such upload looks the same by name.
+    fileprivate static func unnamedUpload(in message: ArchivedMessage) -> String? {
+        message.attachments.first { file in
+            let name = file.filename.lowercased()
+            return (file.contentType == "image/gif" || name.hasSuffix(".gif")) && name.dropLast(4).wholeMatch(of: genericGIFName) != nil
+        }?.filename
+    }
+
+    /// The Server Mosts key of the GIF at a link, or nil if it isn't one. See `gif(at:isPreview:)`.
+    static func gifKey(at link: String, isPreview: Bool) -> String? {
+        gif(at: link, isPreview: isPreview)?.key
     }
 
     /// The GIF at a link, or nil if it isn't one. Tenor and Giphy pages and their media links share one key per GIF.

@@ -82,11 +82,21 @@ nonisolated struct DiscordMessage: Decodable, Sendable {
     struct Attachment: Decodable, Sendable {
         var filename: String?
         var contentType: String?
+        /// The file's link. Signed, so it expires; not archived.
+        var url: String?
     }
 
     struct Embed: Decodable, Sendable {
+        /// A link preview's video or picture. Only read at show time, to play GIFs; not archived.
+        struct Media: Decodable, Sendable {
+            var url: String?
+        }
         var type: String?
         var url: String?
+        /// A Tenor or Giphy preview's MP4.
+        var video: Media?
+        var thumbnail: Media?
+        var image: Media?
     }
 
     /// The sender's server profile. Only some endpoints include it.

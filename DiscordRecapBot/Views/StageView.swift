@@ -591,9 +591,20 @@ private struct StageAward: View {
                                 .shadow(color: .yellow.opacity(0.35), radius: 24)
                         }
                     } else {
-                        let size: CGFloat = switch winners.count { case 1: tight ? 150 : 200; case 2: 180; default: 140 }
-                        StagePerson(entry: winner, size: size, nameSize: tight ? 40 : 48, highlight: true,
-                                    share: show.share(for: winner, on: tile), rate: row.rate)
+                        // A message award quotes one of the winner's matches; there's only room when one or two win.
+                        let example = winners.count <= 2 ? show.example(for: winner, on: tile) : nil
+                        let size: CGFloat = switch winners.count {
+                        case 1: tight ? 150 : example == nil ? 200 : 120
+                        case 2: example == nil ? 180 : 110
+                        default: 140
+                        }
+                        VStack(spacing: 16) {
+                            StagePerson(entry: winner, size: size, nameSize: tight ? 40 : 48, highlight: true,
+                                        share: show.share(for: winner, on: tile), rate: row.rate)
+                            if let example {
+                                StageExampleQuote(example: example, isShared: winners.count > 1)
+                            }
+                        }
                     }
                 }
             }
@@ -929,6 +940,33 @@ private struct StageWinnerBackdrop: View {
 
 /// Certified Banger's winning message: the author beside a quote of the message, with its likes and top reaction.
 /// Long messages stop at a few lines.
+/// One of a message-award winner's matching messages, quoted under their name: "the quick brown fox…", #general · Mar 4.
+private struct StageExampleQuote: View {
+    let example: AwardExamples.Example
+    /// Narrower when two winners sit side by side.
+    let isShared: Bool
+
+    var body: some View {
+        let quoteSize: CGFloat = isShared ? 26 : 32
+        VStack(spacing: 8) {
+            Text(twemoji: "“\(AwardExamples.truncated(example.text, limit: isShared ? 80 : 130))”", size: quoteSize)
+                .font(.system(size: quoteSize, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(example.channel) · \(example.date.formatted(.dateTime.month(.abbreviated).day()))")
+                .font(.system(size: isShared ? 20 : 24, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
+        }
+        .padding(.horizontal, 30)
+        .padding(.vertical, 16)
+        .frame(maxWidth: isShared ? 560 : 1000)
+        .background(.white.opacity(0.1), in: .rect(cornerRadius: 26))
+        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.yellow.opacity(0.5), lineWidth: 3) }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct StageLikedMessage: View {
     let message: LikedMessage
     let countLabel: String
@@ -1609,6 +1647,13 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Accidental Pangram reveal, quoting an example, as posted") {
+    StageContent(session: StagePreviewData.session(revealing: "pangram", examples: StagePreviewData.examples),
+                 serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
 #Preview("Most Wanted reveal") {
     StageContent(session: StagePreviewData.session(revealing: "most_wanted", mentioners: StagePreviewData.mentioners),
                  serverName: "The Group Chat")
@@ -1752,7 +1797,7 @@ enum StagePreviewData {
 
     /// `mosts` fills the Server Mosts column; `gifs` are what the GIF slides play.
     static func session(revealing awardID: String? = nil, mosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(),
-                        mentioners: Mentioners = Mentioners()) -> ShowSession {
+                        mentioners: Mentioners = Mentioners(), examples: AwardExamples = AwardExamples()) -> ShowSession {
         let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
         var users: [String: ArchivedUser] = [:]
         for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
@@ -1764,7 +1809,7 @@ enum StagePreviewData {
         }
         var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
                                                   serverMosts: mosts, gifs: gifs, mentioners: mentioners,
-                                                  shares: ShareOfTotal(boards: boards)), haikus: [])
+                                                  shares: ShareOfTotal(boards: boards), examples: examples), haikus: [])
         if let awardID {
             session.select(awardID)
             session.enterPrediction(voterID: "bob", text: "alice")
@@ -1793,6 +1838,28 @@ extension StagePreviewData {
             }
         }
         return Mentioners(archive: archive)
+    }
+}
+
+extension StagePreviewData {
+    /// Alice's accidental pangrams: a short one and a long, well-liked one that gets quoted (and truncated).
+    static var examples: AwardExamples {
+        let start = Date(timeIntervalSince1970: 1_772_582_400)
+        var archive = ServerArchive(guildID: "g", guildName: "The Group Chat", rangeStart: start, rangeEnd: start.addingTimeInterval(86400 * 90))
+        archive.users["alice"] = ArchivedUser(id: "alice", displayName: "Alice", isBot: false)
+        archive.channels = [ArchivedChannel(id: "general", name: "general", status: .complete),
+                            ArchivedChannel(id: "games", name: "game-night", status: .complete)]
+        let texts = [
+            ("general", 0, "the quick brown fox jumps over the lazy dog lol", 1),
+            ("games", 40, "ok so jake brought five dozen liquor jugs to game night and nobody questioned it, which honestly says a lot "
+                + "about this server and also why my wife keeps asking what exactly we do on thursdays", 14),
+        ]
+        archive.messages = texts.enumerated().map { index, item in
+            ArchivedMessage(id: "\(index)", channelID: item.0, authorID: "alice", timestamp: start.addingTimeInterval(Double(item.1) * 86400),
+                            content: item.2, attachmentCount: 0, stickerCount: 0, mentionedUserIDs: [], replyToAuthorID: nil,
+                            isEdited: false, isPinned: false, reactions: [ArchivedReaction(emoji: "😂", emojiKey: "😂", count: item.3)])
+        }
+        return AwardExamples(archive: archive, timeZone: .current)
     }
 }
 

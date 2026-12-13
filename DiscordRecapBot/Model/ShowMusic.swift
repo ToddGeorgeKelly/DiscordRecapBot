@@ -13,7 +13,7 @@ nonisolated enum ShowMusic {
         case reveal
         /// The finale: the haiku slides and the prediction scoreboard.
         case finale
-        /// The host's "Please stand by" screen, over whatever's on stage.
+        /// The host's "Please stand by" screen, over whatever's on stage, and "Starting soon" before the show starts.
         case standBy
 
         var title: String {
@@ -27,10 +27,9 @@ nonisolated enum ShowMusic {
         }
     }
 
-    /// The section that plays for the stage. No show is silence, unless the host is standing by.
+    /// The section that plays for the stage. Before the show starts ("Starting soon") it's the Stand by song.
     static func section(for session: ShowSession?, standingBy: Bool) -> Section? {
-        if standingBy { return .standBy }
-        guard let session else { return nil }
+        guard !standingBy, let session else { return .standBy }
         switch session.screen {
         case .grid:
             return .grid

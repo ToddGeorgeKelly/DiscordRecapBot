@@ -9,8 +9,9 @@ struct ShowMusicTests {
 
     // MARK: Which section plays
 
-    @Test func noShowIsSilentUnlessStandingBy() {
-        #expect(ShowMusic.section(for: nil, standingBy: false) == nil)
+    /// Before the show starts, the stage says "Starting soon": a waiting screen, so it plays the Stand by song.
+    @Test func startingSoonPlaysTheStandBySong() {
+        #expect(ShowMusic.section(for: nil, standingBy: false) == .standBy)
         #expect(ShowMusic.section(for: nil, standingBy: true) == .standBy)
     }
 

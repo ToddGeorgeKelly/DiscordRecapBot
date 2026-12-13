@@ -24,6 +24,7 @@ struct HostSettingsPane: View {
         channelsSection
         scoringSection
         WinnerRolesSection(title: "4  Winner roles", settings: model.winnerRoleSettings(guildID: guildID),
+                           awards: model.results[guildID].map { $0.awards + $0.afterHoursAwards } ?? Award.all + Award.afterHours,
                            check: model.roleChecks[guildID], entries: model.roleGivers[guildID]?.entries ?? [],
                            onChange: { model.setWinnerRoleSettings($0, guildID: guildID) },
                            onCheck: { model.checkWinnerRoles(guildID: guildID) })

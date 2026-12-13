@@ -8,6 +8,8 @@ struct HostSettingsPane: View {
     let serverName: String
     /// The running show, or nil before it starts.
     let session: ShowSession?
+    /// The suggested settings when the show would be lopsided; worked out off the main actor when the settings change.
+    @State private var suggestion: ShowBalance.Suggestion?
 
     private var showRunning: Bool { session != nil }
 
@@ -69,6 +71,9 @@ struct HostSettingsPane: View {
     private var scoringSection: some View {
         Section {
             let scoring = model.scoringSettings(guildID: guildID)
+            if let suggestion {
+                ShowBalanceBanner(suggestion: suggestion) { apply(suggestion) }
+            }
             ScoringSettingsFields(settings: scoring, hasMaxAwards: (model.maxAwardsPerPerson(guildID: guildID) ?? 0) > 0) {
                 model.setScoringSettings($0, guildID: guildID)
             }
@@ -87,6 +92,33 @@ struct HostSettingsPane: View {
         } footer: {
             Text("The share of total on rare awards applies right away; the rest takes effect on Restart Show. `!recap` ranks and the CSV use the scoring right away.")
         }
+        .task(id: balanceKey) { await updateSuggestion() }
+    }
+
+    /// What the suggestion depends on, so it's only worked out again when one of these changes.
+    private struct BalanceKey: Hashable {
+        var scoring: ScoringSettings
+        var maxAwards: Int?
+        var hidden: Set<String>
+        var hasResults: Bool
+    }
+
+    private var balanceKey: BalanceKey {
+        let results = model.results[guildID]
+        return BalanceKey(scoring: model.scoringSettings(guildID: guildID), maxAwards: model.maxAwardsPerPerson(guildID: guildID),
+                          hidden: results?.hidden ?? [], hasResults: results != nil)
+    }
+
+    private func updateSuggestion() async {
+        guard let results = model.results[guildID] else { return suggestion = nil }
+        let key = balanceKey
+        suggestion = await ServerResults.suggestion(for: results, scoring: key.scoring, maxAwards: key.maxAwards)
+    }
+
+    /// Takes the suggested settings; a running show picks them up on Restart Show.
+    private func apply(_ suggestion: ShowBalance.Suggestion) {
+        model.setScoringSettings(suggestion.scoring, guildID: guildID)
+        if suggestion.suggestsMax { model.setMaxAwardsPerPerson(suggestion.maxAwards, guildID: guildID) }
     }
 
     /// Both mode's spotlight threshold: Off, or 1–20 big spots per person.
@@ -98,7 +130,7 @@ struct HostSettingsPane: View {
                 changed.spotlight = value < range.lowerBound ? nil : min(value, range.upperBound)
                 model.setScoringSettings(changed, guildID: guildID)
             }), in: 0...range.upperBound) {
-                LabeledContent("Spotlight", value: scoring.spotlight.map { "\($0) big \($0 == 1 ? "spot" : "spots") per person" } ?? "Off")
+                Text("Spotlight: " + (scoring.spotlight.map { "\($0) big \($0 == 1 ? "spot" : "spots") per person" } ?? "Off"))
             }
             help("Someone who'd win more than this many awards most overall keeps the big spot on stage only where they lead most clearly; on the rest, the per-message winner takes it. Both still get the role and count for predictions.")
         }
@@ -152,6 +184,33 @@ struct HostSettingsPane: View {
 
     private func help(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// "Mochi would win 14 of 42 awards. Suggested: Both · Spotlight 3 · Max 5 → 27 people get a big spot (was 15) [Apply]".
+struct ShowBalanceBanner: View {
+    let suggestion: ShowBalance.Suggestion
+    let onApply: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "scalemass")
+                .font(.title2)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(suggestion.headline)
+                    .font(.headline)
+                Text(suggestion.summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Apply", action: onApply)
+                .buttonStyle(.borderedProminent)
+                .help("Sets these scoring and max-award settings. A running show picks them up on Restart Show.")
+        }
+        .padding(10)
+        .background(.orange.opacity(0.12), in: .rect(cornerRadius: 10))
     }
 }
 

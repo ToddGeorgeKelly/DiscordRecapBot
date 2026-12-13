@@ -274,6 +274,19 @@ struct ScoringSettingsFields: View {
         .frame(width: 680, height: 900)
 }
 
+/// Before the show, in Both with the spotlight Off, on a server where a couple of people would win most awards.
+@MainActor private func previewModelLopsided() -> RecapModel {
+    let model = RecapModel()
+    model.setPreviewResults(ServerResults(archive: LikesPreviewData.archive, omitted: [], nsfwOverride: nil), guildID: "g")
+    model.setScoringSettings(ScoringSettings(mode: .both, minMessages: 1), guildID: "g", save: false)
+    return model
+}
+
+#Preview("Host page — Settings with a suggestion") {
+    AwardShowHostView(model: previewModelLopsided(), guildID: "g", serverName: "The Group Chat", pane: .settings)
+        .frame(width: 680, height: 1300)
+}
+
 #Preview("Scoring settings") {
     @Previewable @State var settings = ScoringSettings(mode: .both)
     Form {

@@ -240,6 +240,11 @@ final class RecapModel {
         didSet { for guildID in Set(results.keys).union(recapResponders.keys) { syncRecapResponder(guildID: guildID) } }
     }
     private(set) var expandedGuildIDs: Set<String> = []
+
+    #if DEBUG
+    /// Puts results in place without loading an archive, for previews.
+    func setPreviewResults(_ results: ServerResults, guildID: String) { self.results[guildID] = results }
+    #endif
     /// Running awards shows, one per server, shared by the host page and the stage window. Kept in memory only.
     var shows: [String: ShowSession] = [:]
     private(set) var progress: ScanProgress?
@@ -546,9 +551,10 @@ final class RecapModel {
     }
 
     /// Saves the scoring mode. The show picks it up when it next starts or restarts; `!recap` ranks and the CSV
-    /// use it straight away.
-    func setScoringSettings(_ settings: ScoringSettings, guildID: String) {
+    /// use it straight away. `save` false keeps it for this session only, for previews.
+    func setScoringSettings(_ settings: ScoringSettings, guildID: String, save: Bool = true) {
         scoringPicks[guildID] = settings
+        guard save else { return }
         do {
             try store.saveScoringSettings(settings, guildID: guildID)
         } catch {

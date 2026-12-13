@@ -14,13 +14,41 @@ import Foundation
 ///   is over: each round caps one person (whoever wins the most, then whoever's first win comes earliest in the grid, then by ID)
 ///   and recomputes every award.
 /// - An award where everyone with data is capped out has no winner and is cut from the show.
+/// - Scoring mode Both gives a rate-able award two slots, most overall and per message, each its own contest. Winning
+///   both slots of one award (a sweep) is one award toward the limit, and a capped person who keeps an award keeps
+///   both its slots. Per-message slots can be left out of the limit (`countsTowardCap` false): they never count toward
+///   anyone's total and nobody is capped out of them.
 nonisolated enum AwardCap {
-    /// One award in the show, in grid order.
+    /// Which of an award's winners a contest picks: most overall (every award has this one in Totals), or best per
+    /// message (rate-able awards in the Per message and Both modes).
+    enum Slot: Hashable, Sendable {
+        case count, perMessage
+    }
+
+    /// The outcome key for an award's slot: the award ID for the count slot, "<awardID>.perMessage" for the rate slot.
+    static func key(_ awardID: String, _ slot: Slot) -> String {
+        slot == .count ? awardID : awardID + ".perMessage"
+    }
+
+    /// One award slot in the show, in grid order.
     struct Contest: Sendable {
         var awardID: String
+        var slot = Slot.count
         var pick: Award.Pick
-        /// The award's board, highest first.
+        /// The slot's board, highest first: the count board, or a rate board's leaderboard.
         var entries: [Leaderboard.Entry]
+        /// Whether a win here counts toward the limit. Only per-message slots can be left out.
+        var countsTowardCap = true
+
+        init(awardID: String, slot: Slot = .count, pick: Award.Pick, entries: [Leaderboard.Entry], countsTowardCap: Bool = true) {
+            self.awardID = awardID
+            self.slot = slot
+            self.pick = pick
+            self.entries = entries
+            self.countsTowardCap = countsTowardCap
+        }
+
+        var key: String { AwardCap.key(awardID, slot) }
     }
 
     /// Someone the limit kicked in for: kept `kept` of the `wouldWin` awards they were winning when capped.
@@ -31,17 +59,20 @@ nonisolated enum AwardCap {
     }
 
     struct Outcome: Sendable {
-        /// Award ID → everyone tied for it. Awards nobody can win are missing.
+        /// Slot key (see `AwardCap.key`) → everyone tied for it. Slots nobody can win are missing.
         var winners: [String: [Leaderboard.Entry]] = [:]
-        /// Award ID → capped people left out of it. Only awards someone was left out of.
+        /// Slot key → capped people left out of it. Only slots someone was left out of.
         var leftOut: [String: Set<String>] = [:]
         /// In the order they were capped.
         var capped: [Capped] = []
+
+        func winners(of awardID: String, _ slot: Slot) -> [Leaderboard.Entry] { winners[AwardCap.key(awardID, slot)] ?? [] }
+        func leftOut(of awardID: String, _ slot: Slot) -> Set<String> { leftOut[AwardCap.key(awardID, slot)] ?? [] }
     }
 
     /// Who wins each award with at most `limit` awards per person. Nil or zero means no limit.
     static func apply(to contests: [Contest], limit: Int?) -> Outcome {
-        // Capped person → the award IDs they keep. They're left out of every other award.
+        // Capped person → the award IDs they keep. They're left out of every other award's counted slots.
         var keeps: [String: Set<String>] = [:]
         /// Capped people in order, with how many awards they were winning when capped.
         var capped: [(id: String, wouldWin: Int)] = []
@@ -57,9 +88,18 @@ nonisolated enum AwardCap {
                     entry.people.contains(person) && entry.people.contains { $0 != person && keeps[$0]?.contains(result.awardID) == true }
                 }
             }
-            let won = results.filter { $0.winners.contains { $0.people.contains(person) } }
+            // The awards they win in counted slots, in grid order, each with its best slot's standing.
+            var won: [(awardID: String, partnerKept: Bool, lead: Double)] = []
+            for result in results where result.counts && result.winners.contains(where: { $0.people.contains(person) }) {
+                if let index = won.firstIndex(where: { $0.awardID == result.awardID }) {
+                    won[index].partnerKept = won[index].partnerKept || partnerKept(result)
+                    won[index].lead = max(won[index].lead, result.lead)
+                } else {
+                    won.append((result.awardID, partnerKept(result), result.lead))
+                }
+            }
             // Partners' kept pairs first, then biggest lead; equal leads keep grid order (the sort is stable).
-            let kept = won.sorted { (partnerKept($0) ? 1 : 0, $0.lead) > (partnerKept($1) ? 1 : 0, $1.lead) }.prefix(limit)
+            let kept = won.sorted { ($0.partnerKept ? 1 : 0, $0.lead) > ($1.partnerKept ? 1 : 0, $1.lead) }.prefix(limit)
             keeps[person] = Set(kept.map(\.awardID))
             capped.append((person, won.count))
         }
@@ -69,14 +109,17 @@ nonisolated enum AwardCap {
 
     private struct Result {
         var awardID: String
+        var key: String
+        /// Whether a win here counts toward the limit.
+        var counts: Bool
         var winners: [Leaderboard.Entry]
         var lead: Double
         var leftOut: Set<String>
     }
 
-    /// The award's winners among people not capped out of it, and how clearly they lead.
+    /// The slot's winners among people not capped out of it, and how clearly they lead.
     private static func result(of contest: Contest, keeps: [String: Set<String>]) -> Result {
-        let out = Set(keeps.filter { !$0.value.contains(contest.awardID) }.keys)
+        let out = contest.countsTowardCap ? Set(keeps.filter { !$0.value.contains(contest.awardID) }.keys) : []
         let leftOut = Set(contest.entries.flatMap(\.people)).intersection(out)
         let eligible = contest.entries.filter { out.isDisjoint(with: $0.people) }
         // Best first, as Award.winner picks: "least" counts up from the bottom, skipping zeros unless zero can win.
@@ -85,7 +128,9 @@ nonisolated enum AwardCap {
         case .least: eligible.reversed().filter { $0.value > 0 }
         case .leastAllowingZero: eligible.reversed()
         }
-        guard let top = ordered.first else { return Result(awardID: contest.awardID, winners: [], lead: 0, leftOut: leftOut) }
+        guard let top = ordered.first else {
+            return Result(awardID: contest.awardID, key: contest.key, counts: contest.countsTowardCap, winners: [], lead: 0, leftOut: leftOut)
+        }
         // In board order, as the sidebar lists a tie.
         let winners = eligible.filter { $0.value == top.value }
         let lead: Double
@@ -97,18 +142,20 @@ nonisolated enum AwardCap {
         } else {
             lead = .infinity
         }
-        return Result(awardID: contest.awardID, winners: Array(winners), lead: lead, leftOut: leftOut)
+        return Result(awardID: contest.awardID, key: contest.key, counts: contest.countsTowardCap, winners: Array(winners), lead: lead,
+                      leftOut: leftOut)
     }
 
     /// The next person to cap: whoever's over the limit with the most wins, then the earliest first win, then by ID.
+    /// Wins are awards, not slots: a sweep is one.
     private static func overTheLimit(_ results: [Result], limit: Int, alreadyCapped: Set<String>) -> String? {
-        var wins: [String: (count: Int, first: Int)] = [:]
-        for (index, result) in results.enumerated() {
+        var wins: [String: (awards: Set<String>, first: Int)] = [:]
+        for (index, result) in results.enumerated() where result.counts {
             for person in Set(result.winners.flatMap(\.people)) where !alreadyCapped.contains(person) {
-                wins[person, default: (0, index)].count += 1
+                wins[person, default: ([], index)].awards.insert(result.awardID)
             }
         }
-        return wins.filter { $0.value.count > limit }
+        return wins.mapValues { (count: $0.awards.count, first: $0.first) }.filter { $0.value.count > limit }
             .min { ($1.value.count, $0.value.first, $0.key) < ($0.value.count, $1.value.first, $1.key) }?.key
     }
 
@@ -117,11 +164,12 @@ nonisolated enum AwardCap {
     private static func outcome(_ results: [Result], capped: [(id: String, wouldWin: Int)]) -> Outcome {
         var outcome = Outcome()
         outcome.capped = capped.map { person in
-            Capped(id: person.id, kept: results.count { $0.winners.contains { $0.people.contains(person.id) } }, wouldWin: person.wouldWin)
+            let kept = Set(results.filter { $0.counts && $0.winners.contains { $0.people.contains(person.id) } }.map(\.awardID))
+            return Capped(id: person.id, kept: kept.count, wouldWin: person.wouldWin)
         }
         for result in results {
-            if !result.winners.isEmpty { outcome.winners[result.awardID] = result.winners }
-            if !result.leftOut.isEmpty { outcome.leftOut[result.awardID] = result.leftOut }
+            if !result.winners.isEmpty { outcome.winners[result.key] = result.winners }
+            if !result.leftOut.isEmpty { outcome.leftOut[result.key] = result.leftOut }
         }
         return outcome
     }

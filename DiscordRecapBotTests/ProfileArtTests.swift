@@ -256,6 +256,17 @@ struct ProfileArtTests {
         #expect(ProfileFetcher.userIDs(in: archive) == ["1", "3"])
     }
 
+    /// Without the Server Members intent a scan can't list members, so `memberIDs` stays nil: everyone seen in the
+    /// archive still gets a profile (bots aside), rather than nobody.
+    @Test func fetchesEveryoneSeenWhenTheMemberListIsUnknown() {
+        var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: .distantPast, rangeEnd: .distantFuture)
+        archive.users = ["3": ArchivedUser(id: "3", displayName: "C", isBot: false),
+                         "1": ArchivedUser(id: "1", displayName: "A", isBot: false),
+                         "2": ArchivedUser(id: "2", displayName: "Bot", isBot: true)]
+
+        #expect(ProfileFetcher.userIDs(in: archive) == ["1", "3"])
+    }
+
     // MARK: Animated frames
 
     @Test func readsAnAnimatedPNGsFramesAndDelays() async throws {

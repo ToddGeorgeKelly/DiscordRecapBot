@@ -46,8 +46,9 @@ nonisolated struct ProfileFetcher: Sendable {
     let client: DiscordClient
 
     /// Whose profiles a server needs: its current members (as of the last member list), not bots, in ID order.
+    /// With no member list (the scan couldn't list members without the Server Members intent), everyone seen.
     static func userIDs(in archive: ServerArchive) -> [String] {
-        (archive.memberIDs ?? []).filter { archive.users[$0]?.isBot == false }.sorted()
+        (archive.memberIDs ?? Set(archive.users.keys)).filter { archive.users[$0]?.isBot == false }.sorted()
     }
 
     /// What `fetch` reports as it goes, for the progress bar and so each banner shows as soon as it arrives.

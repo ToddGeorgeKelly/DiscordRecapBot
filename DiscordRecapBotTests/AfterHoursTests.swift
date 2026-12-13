@@ -133,7 +133,7 @@ struct AfterHoursTests {
         #expect(Award.afterHours.count == 10)
         #expect(Set(Award.afterHours.map(\.id)).count == 10)
         #expect(Set(Award.afterHours.map(\.id)).isDisjoint(with: Award.all.map(\.id)))
-        #expect(Award.all.count == 40)
+        #expect(Award.all.count == 41)
 
         let boardIDs = Set(boards(archive([])).map(\.id))
         for award in Award.afterHours {

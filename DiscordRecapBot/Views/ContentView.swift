@@ -20,7 +20,7 @@ struct ContentView: View {
         return switch selection?.page {
         case .award: boards.first { $0.id == selectedAward?.boardID }
         case .board(let id): boards.first { $0.id == id }
-        case .omitted, .manageAwards, .customAwards, .awardShow, .nsfwChannels, .serverMosts, .gameRoles, .haikus, nil: nil
+        case .omitted, .manageAwards, .customAwards, .awardShow, .nsfwChannels, .serverMosts, .gameRoles, .likes, .haikus, nil: nil
         }
     }
 
@@ -29,6 +29,16 @@ struct ContentView: View {
         guard let results, let award = selectedAward, award.boardID == AwardShow.mentionsReceivedBoardID,
               let winner = award.winner(in: [board])?.people.first else { return [] }
         return results.mentioners.top(for: winner, hiding: results.hidden)
+    }
+
+    /// Certified Banger's winning message(s), to quote on its page; empty on every other page.
+    private func winningMessages(on board: Leaderboard) -> [LikedMessage] {
+        guard let results, selectedAward?.boardID == MostLiked.boardID, let best = board.entries.first?.value else { return [] }
+        return board.entries.prefix { $0.value == best }.compactMap { results.mostLiked.message(id: $0.id) }
+    }
+
+    private var avatars: StageAvatars {
+        StageAvatars(guildID: selection?.guildID ?? "", users: results?.archive.users ?? [:], cache: .standard)
     }
 
     var body: some View {
@@ -74,16 +84,23 @@ struct ContentView: View {
                               onRefresh: { model.refreshRoles(guildID: guildID) }) {
                     model.setGameRoles($0, guildID: guildID)
                 }
+            } else if selection?.page == .likes, let results, let guildID = selection?.guildID {
+                LikesView(rule: results.likeRule, canCountPeople: LikeRule.canCountPeople(in: results.archive),
+                          emojiOptions: LikeRule.reactionOptions(in: results.archive),
+                          preview: results.mostLiked.top(3, hiding: results.hidden)) {
+                    model.setLikeRule($0, guildID: guildID)
+                }
+                .environment(\.stageAvatars, avatars)
             } else if selection?.page == .haikus, let results {
                 HaikuListView(haikus: results.haikus)
             } else if let board = selectedBoard {
                 // New identity per selection so the Most/Least toggle resets to the award's direction.
                 LeaderboardView(board: board, award: selectedAward,
                                 singleMessages: results?.boards.first { $0.id == selectedAward?.singleMessageBoardID },
-                                topMentioners: topMentioners(on: board))
+                                topMentioners: topMentioners(on: board),
+                                likedMessages: winningMessages(on: board), likeRule: results?.mostLiked.rule ?? LikeRule())
                     .id(selection)
-                    .environment(\.stageAvatars, StageAvatars(guildID: selection?.guildID ?? "", users: results?.archive.users ?? [:],
-                                                               cache: .standard))
+                    .environment(\.stageAvatars, avatars)
             } else if model.savedServers.isEmpty {
                 SetupGuideView()
             } else {

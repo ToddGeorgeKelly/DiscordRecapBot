@@ -23,7 +23,7 @@ extension Award {
             switch self {
             case .volumeAndTiming:
                 ["yapper", "novelist", "night_owl", "early_bird", "hard_at_work", "weekend", "streak", "main_character", "make_a_wish"]
-            case .crowdFavorites: ["crowd_pleaser", "hit_rate", "pins", "most_wanted", "starter", "reviver", "killer", "monologue"]
+            case .crowdFavorites: ["crowd_pleaser", "most_liked", "hit_rate", "pins", "most_wanted", "starter", "reviver", "killer", "monologue"]
             case .style: ["meme_lord", "gif", "links", "caps", "questions", "laughs", "emojis", "editor", "pinger", "tourist"]
             case .accidental:
                 ["accidental_poet", "pangram", "palindrome", "keyboard_smash", "nice", "talking_to_myself", "trendsetter", "emoji_trendsetter"]
@@ -176,6 +176,8 @@ nonisolated struct AwardShow: Sendable {
     private let gifs: ShowGIFs
     /// Who pinged whom, for Most Wanted's reveal.
     private let mentioners: Mentioners
+    /// Liked messages under the host's rule, for Certified Banger's quotes.
+    private let mostLiked: MostLiked
     private let candidates: [Candidate]
     private let hostID: String
     private let botIDs: Set<String>
@@ -194,10 +196,12 @@ nonisolated struct AwardShow: Sendable {
     /// `serverMosts` is `ServerMosts.stats`: one Server Mosts tile per board.
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
          awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil,
-         serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(), mentioners: Mentioners = Mentioners()) {
+         serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(), mentioners: Mentioners = Mentioners(),
+         mostLiked: MostLiked = MostLiked()) {
         self.boards = boards + afterHoursBoards
         self.gifs = gifs
         self.mentioners = mentioners
+        self.mostLiked = mostLiked
         mostsBoards = serverMosts.filter { !$0.entries.isEmpty }
         self.awardSettings = awardSettings
         self.maxAwardsPerPerson = maxAwardsPerPerson
@@ -375,10 +379,11 @@ nonisolated struct AwardShow: Sendable {
     }
 
     /// The next people below the winners, best first. "Least" awards count up from the bottom; nobody with zero
-    /// is a runner-up unless zero can win.
-    func runnersUp(for awardID: String, count: Int = 4) -> [Leaderboard.Entry] {
+    /// is a runner-up unless zero can win. Certified Banger's are the next two messages, which can be the winner's own.
+    func runnersUp(for awardID: String, count: Int? = nil) -> [Leaderboard.Entry] {
         guard let award = awards.first(where: { $0.id == awardID }),
               let board = boards.first(where: { $0.id == award.boardID }) else { return [] }
+        let count = count ?? (award.boardID == MostLiked.boardID ? Self.likedRunnersUp : 4)
         let winnerIDs = Set((winners[awardID] ?? []).map(\.id))
         let out = leftOut[awardID] ?? []
         let ordered: [Leaderboard.Entry] = switch award.pick {
@@ -398,6 +403,22 @@ nonisolated struct AwardShow: Sendable {
     func topMentioners(of winner: Leaderboard.Entry, on tile: Tile) -> [Leaderboard.Entry] {
         guard tile.award.boardID == Self.mentionsReceivedBoardID, !tile.isMosts, winner.people.count == 1 else { return [] }
         return mentioners.top(for: winner.people[0], hiding: hidden)
+    }
+
+    // MARK: Certified Banger
+
+    /// How many messages follow Certified Banger's winning one.
+    static let likedRunnersUp = 2
+
+    /// The message behind a Certified Banger row (winner or runner-up), to quote. Nil on other tiles.
+    func likedMessage(for entry: Leaderboard.Entry, on tile: Tile) -> LikedMessage? {
+        guard tile.award.boardID == MostLiked.boardID, !tile.isMosts else { return nil }
+        return mostLiked.message(id: entry.id)
+    }
+
+    /// A like count in the host's unit, e.g. "312 reactions".
+    func likeCountLabel(_ count: Int) -> String {
+        mostLiked.rule.countLabel(count)
     }
 
     // MARK: GIFs

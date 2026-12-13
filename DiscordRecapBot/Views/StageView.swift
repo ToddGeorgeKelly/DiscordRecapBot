@@ -438,7 +438,10 @@ private struct StageAward: View {
         VStack(spacing: 28) {
             HStack(alignment: .top, spacing: 64) {
                 ForEach(tile.winners) { winner in
-                    if playsGIFs {
+                    if let message = show.likedMessage(for: winner, on: tile) {
+                        StageLikedMessage(message: message, countLabel: show.likeCountLabel(message.likes),
+                                          isShared: tile.winners.count > 1)
+                    } else if playsGIFs {
                         // The GIF beside the winner, smaller when several share the award.
                         let isShared = tile.winners.count > 1
                         HStack(spacing: 32) {
@@ -466,7 +469,11 @@ private struct StageAward: View {
                     ForEach(Array(runnersUp.enumerated()), id: \.element.id) { index, entry in
                         let shown = phase >= .runnersUp(index + 1)
                         VStack(spacing: 10) {
-                            StagePerson(entry: entry, size: playsGIFs ? 64 : 90, nameSize: 24, highlight: false)
+                            if let message = show.likedMessage(for: entry, on: tile) {
+                                StageLikedRunnerUp(message: message, countLabel: show.likeCountLabel(message.likes))
+                            } else {
+                                StagePerson(entry: entry, size: playsGIFs ? 64 : 90, nameSize: 24, highlight: false)
+                            }
                             if playsGIFs {
                                 StageGIF(ref: show.gif(for: entry, on: tile), width: 220, height: 124)
                             }
@@ -483,6 +490,90 @@ private struct StageAward: View {
                 .opacity(phase == .guessers ? 1 : 0)
                 .offset(y: phase == .guessers || reduceMotion ? 0 : 20)
         }
+    }
+}
+
+/// Certified Banger's winning message: the author beside a quote of the message, with its likes and top reaction.
+/// Long messages stop at a few lines.
+private struct StageLikedMessage: View {
+    let message: LikedMessage
+    let countLabel: String
+    /// Smaller when messages tie and sit side by side.
+    let isShared: Bool
+
+    var body: some View {
+        let quoteSize: CGFloat = isShared ? 30 : 40
+        HStack(alignment: .center, spacing: isShared ? 28 : 48) {
+            VStack(spacing: 12) {
+                AvatarCircle(userID: message.authorID, name: message.authorName, colorID: message.authorID, size: isShared ? 110 : 160)
+                    .overlay { Circle().strokeBorder(.yellow, lineWidth: 6) }
+                    .shadow(color: .yellow.opacity(0.5), radius: 24)
+                Text(twemoji: message.authorName, size: isShared ? 32 : 44)
+                    .font(.system(size: isShared ? 32 : 44, weight: .heavy))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: isShared ? 220 : 340)
+            VStack(alignment: .leading, spacing: 20) {
+                Text(twemoji: "“\(message.quote)”", size: quoteSize)
+                    .font(.system(size: quoteSize, weight: .semibold))
+                    .lineLimit(isShared ? 5 : 4)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 28)
+                    .frame(width: isShared ? 560 : 1040, alignment: .leading)
+                    .background(.white.opacity(0.1), in: .rect(cornerRadius: 28))
+                    .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.yellow.opacity(0.6), lineWidth: 3) }
+                HStack(spacing: 14) {
+                    if let top = message.topReaction {
+                        EmojiImage(top, size: isShared ? 36 : 48)
+                    }
+                    Text(countLabel)
+                        .font(.system(size: isShared ? 32 : 42, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.yellow)
+                }
+                .padding(.leading, 12)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A Certified Banger runner-up: avatar, name, a short quote, and the count.
+private struct StageLikedRunnerUp: View {
+    let message: LikedMessage
+    let countLabel: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            AvatarCircle(userID: message.authorID, name: message.authorName, colorID: message.authorID, size: 72)
+                .overlay { Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2) }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(twemoji: message.authorName, size: 26)
+                    .font(.system(size: 26, weight: .semibold))
+                    .lineLimit(1)
+                Text(twemoji: "“\(message.quote)”", size: 22)
+                    .font(.system(size: 22))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if let top = message.topReaction {
+                        EmojiImage(top, size: 24)
+                    }
+                    Text(countLabel)
+                        .font(.system(size: 22, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.yellow)
+                }
+            }
+        }
+        .frame(width: 560, alignment: .leading)
+        .padding(18)
+        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
     }
 }
 
@@ -964,6 +1055,17 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Certified Banger reveal") {
+    StageContent(session: StagePreviewData.likedSession(), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Certified Banger reveal, as posted") {
+    StageContent(session: StagePreviewData.likedSession(), serverName: "The Group Chat")
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
 #Preview("Scoreboard") {
     var session = StagePreviewData.session(revealing: "yapper")
     session.startFinale()
@@ -1123,5 +1225,21 @@ extension StagePreviewData {
             }
         }
         return Mentioners(archive: archive)
+    }
+}
+
+extension StagePreviewData {
+    /// Certified Banger revealed, with the Likes page's sample messages (a long winning one, then two runners-up).
+    static func likedSession() -> ShowSession {
+        let archive = LikesPreviewData.archive
+        let liked = MostLiked(archive: archive, rule: LikeRule())
+        let show = AwardShow(boards: [liked.board], afterHoursBoards: [], users: archive.users, hidden: [], hostID: "",
+                             awards: Award.all.filter { $0.boardID == MostLiked.boardID || $0.id == "yapper" }, mostLiked: liked)
+        var session = ShowSession(show: show, haikus: [])
+        session.select("most_liked")
+        session.enterPrediction(voterID: "bob", text: "alice")
+        session.enterPrediction(voterID: "carl", text: "max")
+        session.reveal()
+        return session
     }
 }

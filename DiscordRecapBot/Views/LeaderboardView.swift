@@ -10,6 +10,9 @@ struct LeaderboardView: View {
     var singleMessages: Leaderboard? = nil
     /// Most Wanted's "pinged most by": who @mentioned the winner most. Avatars come from the `stageAvatars` environment.
     var topMentioners: [Leaderboard.Entry] = []
+    /// Certified Banger's winning message(s), quoted under the winner, counted by `likeRule`.
+    var likedMessages: [LikedMessage] = []
+    var likeRule = LikeRule()
 
     typealias Order = Leaderboard.Order
 
@@ -88,6 +91,10 @@ struct LeaderboardView: View {
                 .padding(.top, 4)
                 if !topMentioners.isEmpty {
                     mentioners
+                }
+                ForEach(likedMessages) { message in
+                    LikedMessageCard(message: message, rule: likeRule)
+                        .frame(maxWidth: 560, alignment: .leading)
                 }
             } else {
                 Text("No winner yet").font(.title2).foregroundStyle(.secondary)

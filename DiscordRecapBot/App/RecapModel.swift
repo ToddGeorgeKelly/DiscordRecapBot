@@ -36,6 +36,12 @@ nonisolated struct ServerResults: Sendable {
     private(set) var gameRoleIDs: Set<String> = []
     /// Channels left out of Server Mosts' Busiest chats.
     private(set) var mostsExcludedChannelIDs: Set<String> = []
+    /// What counts as a like, as the host picked it.
+    private(set) var likeRule = LikeRule()
+    /// Every liked message under `likeRule`, NSFW channels left out. Unfiltered: pass `hidden` when reading it.
+    private(set) var mostLiked = MostLiked()
+    /// Certified Banger's board before omitting people.
+    private var allMostLikedBoard: Leaderboard?
 
     /// Built-in awards as renamed, then custom awards.
     var awards: [Award] { customAwards.mainAwards }
@@ -44,11 +50,12 @@ nonisolated struct ServerResults: Sendable {
 
     init(archive: ServerArchive, omitted: Set<String>, omitsFormerMembers: Bool = false, nsfwOverride: Set<String>?,
          awardSettings: AwardSettings = AwardSettings(), customAwards: CustomAwardSettings = CustomAwardSettings(),
-         gameRoleIDs: Set<String> = [], mostsExcludedChannelIDs: Set<String> = []) {
+         gameRoleIDs: Set<String> = [], mostsExcludedChannelIDs: Set<String> = [], likeRule: LikeRule = LikeRule()) {
         self.archive = archive
         mostsCounts = ServerMosts.Counts(archive: archive, timeZone: .current)
         self.gameRoleIDs = gameRoleIDs
         self.mostsExcludedChannelIDs = mostsExcludedChannelIDs
+        self.likeRule = likeRule
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
         mentioners = Mentioners(archive: archive)
@@ -59,6 +66,19 @@ nonisolated struct ServerResults: Sendable {
         allCustomBoards = CustomAwardStats.boards(for: archive, awards: customAwards.awards)
         setNSFWChannels(nsfwOverride)
         recountMosts()
+    }
+
+    /// Recounts every message's likes under this rule (a pass over every message) and reranks Certified Banger.
+    mutating func setLikeRule(_ rule: LikeRule) {
+        likeRule = rule
+        recountLikes()
+        setOmitted(omitted)
+    }
+
+    /// NSFW channels are left out so the quoted message is safe for the main show.
+    private mutating func recountLikes() {
+        mostLiked = MostLiked(archive: archive, rule: likeRule, excludedChannels: nsfwChannelIDs)
+        allMostLikedBoard = mostLiked.board
     }
 
     /// Whether an award is shown, judged on the boards after omitting people.
@@ -100,7 +120,8 @@ nonisolated struct ServerResults: Sendable {
     func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil) -> AwardShow {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
                              awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson,
-                             serverMosts: serverMosts.stats, gifs: serverMosts.gifs, mentioners: mentioners)
+                             serverMosts: serverMosts.stats, gifs: serverMosts.gifs, mentioners: mentioners,
+                             mostLiked: mostLiked)
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }
@@ -108,7 +129,7 @@ nonisolated struct ServerResults: Sendable {
     /// Hides these people everywhere; their messages still count toward everyone else's numbers.
     mutating func setOmitted(_ userIDs: Set<String>) {
         omitted = userIDs
-        boards = (allBoards + allCustomBoards).map { $0.omitting(hidden) }
+        boards = (allBoards + [allMostLikedBoard].compactMap(\.self) + allCustomBoards).map { $0.omitting(hidden) }
         haikus = allHaikus.filter { !hidden.contains($0.authorID) }
         afterHoursBoards = allAfterHoursBoards.map { $0.omitting(hidden) }
     }
@@ -121,6 +142,7 @@ nonisolated struct ServerResults: Sendable {
     /// Recomputes the After Hours boards from these channels (nil goes back to Discord's flags).
     mutating func setNSFWChannels(_ override: Set<String>?) {
         nsfwOverride = override
+        recountLikes()
         allAfterHoursBoards = RecapStats.afterHoursBoards(for: archive, nsfwChannels: nsfwChannelIDs, timeZone: .current)
         setOmitted(omitted)
     }
@@ -159,7 +181,8 @@ nonisolated struct ServerResults: Sendable {
                   awardSettings: store.awardSettings(guildID: archive.guildID),
                   customAwards: store.customAwards(guildID: archive.guildID),
                   gameRoleIDs: store.gameRoleIDs(guildID: archive.guildID),
-                  mostsExcludedChannelIDs: store.mostsExcludedChannelIDs(guildID: archive.guildID))
+                  mostsExcludedChannelIDs: store.mostsExcludedChannelIDs(guildID: archive.guildID),
+                  likeRule: store.likeRule(guildID: archive.guildID))
     }
 
     /// Reapplies any settings the host saved while these results were being built. Doesn't recompute the main leaderboards.
@@ -176,6 +199,8 @@ nonisolated struct ServerResults: Sendable {
         if results.gameRoleIDs != gameRoleIDs { results.setGameRoles(gameRoleIDs) }
         let mostsExcluded = store.mostsExcludedChannelIDs(guildID: guildID)
         if results.mostsExcludedChannelIDs != mostsExcluded { results.setMostsExcludedChannels(mostsExcluded) }
+        let likeRule = store.likeRule(guildID: guildID)
+        if results.likeRule != likeRule { results.setLikeRule(likeRule) }
         results.setAwardSettings(store.awardSettings(guildID: guildID))
         results.setCustomAwards(store.customAwards(guildID: guildID))
         return results
@@ -352,6 +377,16 @@ final class RecapModel {
             try store.saveMostsExcludedChannelIDs(channelIDs, guildID: guildID)
         } catch {
             errorMessage = "Couldn't save the excluded chats: \(error.localizedDescription)"
+        }
+    }
+
+    /// Saves what counts as a like for this server and reranks Certified Banger right away.
+    func setLikeRule(_ rule: LikeRule, guildID: String) {
+        results[guildID]?.setLikeRule(rule)
+        do {
+            try store.saveLikeRule(rule, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the like rule: \(error.localizedDescription)"
         }
     }
 

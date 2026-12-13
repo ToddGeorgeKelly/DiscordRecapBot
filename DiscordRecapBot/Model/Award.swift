@@ -43,6 +43,7 @@ nonisolated struct Award: Identifiable, Hashable, Sendable {
         Award(id: "hard_at_work", emoji: "💼", name: "Definitely Working Hard", goesTo: "Most messages Monday to Friday, 9 to 5", boardID: "workHours"),
         Award(id: "weekend", emoji: "🎉", name: "Weekend Warrior", goesTo: "Most Saturday and Sunday messages", boardID: "weekend"),
         Award(id: "crowd_pleaser", emoji: "⭐", name: "Crowd Pleaser", goesTo: "Most reactions received", boardID: "reactionsReceived"),
+        Award(id: "most_liked", emoji: "🫶", name: "Certified Banger", goesTo: "Most-liked single message", boardID: MostLiked.boardID),
         Award(id: "hit_rate", emoji: "🎯", name: "All Killer No Filler", goesTo: "Most reactions per message", boardID: "reactionsPerMessage",
               singleMessageBoardID: "mostReactedMessages"),
         Award(id: "tough_crowd", emoji: "🦗", name: "crickets", goesTo: "Fewest reactions per message", boardID: "reactionsPerMessage", pick: .least),

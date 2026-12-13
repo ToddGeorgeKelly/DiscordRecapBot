@@ -9,14 +9,14 @@ struct AwardTests {
                     entries: values.map { Leaderboard.Entry(id: $0.0, label: $0.0, value: $0.1) })
     }
 
-    @Test func thereAreFortyAwardsWithUniqueKeys() {
-        #expect(Award.all.count == 40)
-        #expect(Set(Award.all.map(\.id)).count == 40)
+    @Test func thereAreFortyOneAwardsWithUniqueKeys() {
+        #expect(Award.all.count == 41)
+        #expect(Set(Award.all.map(\.id)).count == 41)
     }
 
     @Test func everyAwardPointsAtALeaderboardThatExists() {
         let archive = ServerArchive(guildID: "g", guildName: "Test", rangeStart: .now, rangeEnd: .now)
-        let boardIDs = Set(RecapStats.leaderboards(for: archive, timeZone: .gmt).map(\.id))
+        let boardIDs = Set(RecapStats.leaderboards(for: archive, timeZone: .gmt).map(\.id) + [MostLiked.boardID])
         for award in Award.all {
             #expect(boardIDs.contains(award.boardID), "\(award.name) uses missing board \(award.boardID)")
         }
@@ -29,7 +29,7 @@ struct AwardTests {
         #expect(wired == ["novelist": "longestMessages", "hit_rate": "mostReactedMessages"])
 
         let archive = ServerArchive(guildID: "g", guildName: "Test", rangeStart: .now, rangeEnd: .now)
-        let boardIDs = Set(RecapStats.leaderboards(for: archive, timeZone: .gmt).map(\.id))
+        let boardIDs = Set(RecapStats.leaderboards(for: archive, timeZone: .gmt).map(\.id) + [MostLiked.boardID])
         #expect(boardIDs.isSuperset(of: ["longestMessages", "mostReactedMessages"]))
     }
 

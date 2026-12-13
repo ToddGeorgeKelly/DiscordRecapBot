@@ -128,6 +128,24 @@ nonisolated struct ArchiveStore: Sendable {
         try ids.sorted().joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 
+    private func likeRuleURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-like-rule.json")
+    }
+
+    /// What counts as a like for this server's Certified Banger and recap slides. All reactions when never saved.
+    func likeRule(guildID: String) -> LikeRule {
+        guard let data = try? Data(contentsOf: likeRuleURL(guildID: guildID)),
+              let rule = try? JSONDecoder().decode(LikeRule.self, from: data) else { return LikeRule() }
+        return rule
+    }
+
+    func saveLikeRule(_ rule: LikeRule, guildID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(rule).write(to: likeRuleURL(guildID: guildID), options: .atomic)
+    }
+
     private func awardSettingsURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-awards.json")
     }

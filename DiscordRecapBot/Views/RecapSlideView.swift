@@ -10,6 +10,9 @@ struct RecapSlideView: View {
     private static let leftLayouts: [(chips: Int, quoteLines: Int)] = [(6, 4), (6, 3), (4, 3), (4, 2), (2, 2), (2, 0)]
 
     let recap: PersonalRecap
+    /// Set on the Recaps page: a tied favorite GIF gets a "1 of 3 tied" badge and opens the host's picker when clicked.
+    /// Posted slides leave it nil, so they never show the badge.
+    var onPickGIF: (() -> Void)? = nil
     @Environment(\.stageAvatars) private var avatars
     @Environment(\.stageIsSnapshot) private var isSnapshot
     @Environment(\.animatesProfileArt) private var animates
@@ -60,7 +63,7 @@ struct RecapSlideView: View {
                 }
             }
             Spacer(minLength: 0)
-            RecapFavorites(favorites: recap.favorites)
+            RecapFavorites(favorites: recap.favorites, onPickGIF: onPickGIF)
         }
     }
 }
@@ -220,6 +223,7 @@ private struct RecapQuote: View {
 /// Top emoji and top GIF, side by side. Draws nothing when there's neither.
 private struct RecapFavorites: View {
     let favorites: PersonalRecap.Favorites
+    var onPickGIF: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 40) {
@@ -238,9 +242,7 @@ private struct RecapFavorites: View {
             if let gif = favorites.gif {
                 VStack(spacing: 10) {
                     RecapSectionLabel("TOP GIF")
-                    StageGIF(ref: gif, width: 240, height: 135)
-                        .clipShape(.rect(cornerRadius: 16))
-                        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.yellow, lineWidth: 4) }
+                    gifTile(gif)
                     Text("\(gif.label) · \(times(favorites.gifCount))")
                         .font(.system(size: 22))
                         .foregroundStyle(.white.opacity(0.7))
@@ -249,6 +251,32 @@ private struct RecapFavorites: View {
                         .frame(maxWidth: 400)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func gifTile(_ gif: GIFRef) -> some View {
+        let tile = StageGIF(ref: gif, width: 240, height: 135)
+            .clipShape(.rect(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.yellow, lineWidth: 4) }
+        if let onPickGIF, let badge = favorites.gifTieBadge {
+            Button(action: onPickGIF) {
+                tile.overlay(alignment: .bottom) {
+                    Text(badge)
+                        .font(.system(size: 18, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.75), in: .capsule)
+                        .overlay { Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 1.5) }
+                        .padding(.bottom, 8)
+                }
+            }
+            .buttonStyle(.plain)
+            .help("Tied for most posted. Click to pick which GIF is their favorite.")
+        } else {
+            tile
         }
     }
 

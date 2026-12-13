@@ -116,7 +116,8 @@ struct ContentView: View {
                 hasToken: !model.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 status: responder?.status, log: responder?.log ?? [],
                 onRelease: { model.setRecapsReleased($0, guildID: guildID) },
-                onChannel: { model.setRecapChannelID($0, guildID: guildID) }))
+                onChannel: { model.setRecapChannelID($0, guildID: guildID) }),
+                       onPickGIF: { model.setGIFPick($1, userID: $0, guildID: guildID) })
                 .environment(\.stageGIFs, model.gifCache())
                 .id(guildID)
         } else if selection?.page == .haikus, let results {

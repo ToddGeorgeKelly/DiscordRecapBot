@@ -11,7 +11,10 @@ struct RecapsView: View {
     var scoring = ScoringSettings()
     /// The Release recaps switch, `!recap` channel, and request log.
     let release: RecapReleasePanel
+    /// Saves the host's pick among someone's tied favorite GIFs: user ID, GIF key.
+    var onPickGIF: (String, String) -> Void = { _, _ in }
     @State private var selectedID: String?
+    @State private var showsGIFPicker = false
 
     var body: some View {
         let members = results.recapMembers
@@ -61,7 +64,7 @@ struct RecapsView: View {
                 GeometryReader { proxy in
                     let size = RecapSlideView.size
                     let scale = min(proxy.size.width / size.width, proxy.size.height / size.height)
-                    RecapSlideView(recap: recap)
+                    RecapSlideView(recap: recap, onPickGIF: { showsGIFPicker = true })
                         .frame(width: size.width, height: size.height)
                         .scaleEffect(scale)
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -74,6 +77,9 @@ struct RecapsView: View {
             }
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .sheet(isPresented: $showsGIFPicker) {
+                GIFTiePicker(name: recap.name, favorites: recap.favorites) { onPickGIF(recap.userID, $0) }
+            }
         } else {
             ContentUnavailableView("Pick someone", systemImage: "person.crop.rectangle",
                                    description: Text("Choose a member on the left to see their recap slide."))
@@ -220,7 +226,7 @@ extension RecapResponder.LogEntry.Outcome {
 }
 
 #Preview("Recaps page") {
-    let archive = LikesPreviewData.archive
+    let archive = LikesPreviewData.archiveWithTiedGIF
     let now = Date.now
     let names = Array(archive.users.values.map(\.displayName).sorted().prefix(3))
     let channels = [ArchivedChannel(id: "1", name: "general", status: .complete),
@@ -237,6 +243,7 @@ extension RecapResponder.LogEntry.Outcome {
                     .init(messageID: "1", name: names.first ?? "Alice", date: now.addingTimeInterval(-100), outcome: .sent),
                 ],
                 onRelease: { _ in }, onChannel: { _ in }))
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
         .frame(width: 1100, height: 760)
 }
 
@@ -248,4 +255,19 @@ extension RecapResponder.LogEntry.Outcome {
     .frame(width: 240, height: 300)
     .environment(\.stageAvatars, avatars)
     .environment(\.stageIsSnapshot, true)
+}
+
+extension LikesPreviewData {
+    /// The likes sample plus Alice posting three GIFs twice each, so her favorite GIF is a tie the host can pick from.
+    static var archiveWithTiedGIF: ServerArchive {
+        var archive = archive
+        let gifs = ["https://tenor.com/view/cat-dance-gif-1", "https://giphy.com/gifs/happy-dog-2", "https://tenor.com/view/this-is-fine-gif-3"]
+        for (index, link) in (gifs + gifs).enumerated() {
+            archive.messages.append(ArchivedMessage(id: "\(10 + index)", channelID: "general", authorID: "alice",
+                                                    timestamp: archive.rangeStart.addingTimeInterval(Double(index) * 60), content: link,
+                                                    attachmentCount: 0, stickerCount: 0, mentionedUserIDs: [], replyToAuthorID: nil,
+                                                    isEdited: false, isPinned: false, reactions: []))
+        }
+        return archive
+    }
 }

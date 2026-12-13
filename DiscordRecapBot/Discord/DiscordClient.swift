@@ -81,6 +81,49 @@ nonisolated final class DiscordClient: Sendable {
         try await get("guilds/\(guildID)/roles")
     }
 
+    /// The bot's own user.
+    func currentUser() async throws -> DiscordUser {
+        try await get("users/@me")
+    }
+
+    /// One member of the server, with their role IDs.
+    func member(guildID: String, userID: String) async throws -> DiscordMember {
+        try await get("guilds/\(guildID)/members/\(userID)")
+    }
+
+    /// Makes a plain role (no color, not shown separately, not pingable) at the bottom of the list.
+    func createRole(guildID: String, name: String) async throws -> DiscordRole {
+        let path = "guilds/\(guildID)/roles"
+        var request = request(path)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Awards show winner role", forHTTPHeaderField: "X-Audit-Log-Reason")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["name": name, "mentionable": false, "hoist": false])
+        // A 5xx may mean the role was made anyway, so never send it again by itself (that could make a duplicate).
+        return try await send(request, path: path, retryingFailures: false)
+    }
+
+    /// Gives a member a role. Doing it twice is harmless.
+    func addRole(guildID: String, userID: String, roleID: String) async throws {
+        try await changeRole("PUT", guildID: guildID, userID: userID, roleID: roleID)
+    }
+
+    /// Takes a role from a member. Doing it twice is harmless.
+    func removeRole(guildID: String, userID: String, roleID: String) async throws {
+        try await changeRole("DELETE", guildID: guildID, userID: userID, roleID: roleID)
+    }
+
+    private func changeRole(_ method: String, guildID: String, userID: String, roleID: String) async throws {
+        let path = "guilds/\(guildID)/members/\(userID)/roles/\(roleID)"
+        var request = request(path)
+        request.httpMethod = method
+        request.setValue("Awards show winner role", forHTTPHeaderField: "X-Audit-Log-Reason")
+        let _: NoReply = try await send(request, path: path)
+    }
+
+    /// The empty body of a 204 No Content reply.
+    private struct NoReply: Decodable {}
+
     func members(guildID: String) async throws -> [DiscordMember] {
         var members: [DiscordMember] = []
         var after = "0"
@@ -238,6 +281,7 @@ nonisolated final class DiscordClient: Sendable {
                     stats?.record(path: path) { $0.bucketWaits += 1; $0.bucketWaitSeconds += resetAfter }
                     try await sleep(resetAfter)
                 }
+                if data.isEmpty, let empty = NoReply() as? T { return empty }
                 return try JSONDecoder.discord.decode(T.self, from: data)
             case 429:
                 let wait = errorBody?.retryAfter ?? http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 1

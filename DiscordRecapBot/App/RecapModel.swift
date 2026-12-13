@@ -542,6 +542,8 @@ final class RecapModel {
         shows[guildID] = session
         syncVotePoller(guildID: guildID)
         queueSlides(Slide.changes(from: before, to: session), session: session, guildID: guildID)
+        giveWinnerRoles(WinnerRoles.reveals(from: before, to: session, settings: winnerRoleSettings(guildID: guildID)),
+                        guildID: guildID)
     }
 
     /// True while a reveal waits on its last read of the vote channel. A second Reveal is ignored until it's done.
@@ -660,6 +662,89 @@ final class RecapModel {
         }, upload: { channelID, png, filename, content in
             try await client.postImage(channelID: channelID, png: png, filename: filename, content: content)
         })
+    }
+
+    // MARK: Winner roles
+
+    /// Winner role settings changed this session, by guild ID. Anything else is read from disk.
+    private var winnerRoles: [String: WinnerRoleSettings] = [:]
+    /// Each server's role giver, made at the first reveal with the switch on. Kept across restarts so the reveals
+    /// stay in order and the log stays on the host page.
+    private(set) var roleGivers: [String: WinnerRoleGiver] = [:]
+    /// The latest permission check for each server's winner roles.
+    private(set) var roleChecks: [String: RoleCheck] = [:]
+
+    enum RoleCheck: Equatable {
+        case checking
+        case ready
+        /// The bot can't give the roles; the text says how to fix it.
+        case problem(String)
+        /// The check itself couldn't run.
+        case failed(String)
+    }
+
+    func winnerRoleSettings(guildID: String) -> WinnerRoleSettings {
+        winnerRoles[guildID] ?? store.winnerRoleSettings(guildID: guildID)
+    }
+
+    /// Saves the winner role switches. A new shared role name stops using the old shared role. Turning roles on, or
+    /// changing which roles are used, checks the bot's permissions again.
+    func setWinnerRoleSettings(_ settings: WinnerRoleSettings, guildID: String) {
+        let old = winnerRoleSettings(guildID: guildID)
+        var settings = settings
+        if settings.trimmedSharedRoleName != old.trimmedSharedRoleName { settings.sharedRoleID = nil }
+        saveWinnerRoles(settings, guildID: guildID)
+        if settings.givesRoles, !old.givesRoles || settings.givesSharedRole != old.givesSharedRole
+            || settings.includesAfterHours != old.includesAfterHours {
+            checkWinnerRoles(guildID: guildID)
+        }
+    }
+
+    private func saveWinnerRoles(_ settings: WinnerRoleSettings, guildID: String) {
+        winnerRoles[guildID] = settings
+        do {
+            try store.saveWinnerRoleSettings(settings, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the winner role settings: \(error.localizedDescription)"
+        }
+    }
+
+    /// Checks that the bot has Manage Roles and sits above the award roles it would give tonight.
+    func checkWinnerRoles(guildID: String) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            roleChecks[guildID] = .failed("Connect with the bot token to check the bot's permissions.")
+            return
+        }
+        guard roleChecks[guildID] != .checking else { return }
+        let settings = winnerRoleSettings(guildID: guildID)
+        let show = shows[guildID]?.show ?? results[guildID]?.makeShow(hostID: "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID))
+        let awards = (show?.tiles.flatMap(\.tiles) ?? []).filter { tile in
+            !tile.isMosts && (settings.includesAfterHours || tile.award.column != .afterHours)
+        }.map(\.award)
+        roleChecks[guildID] = .checking
+        Task {
+            do {
+                let problem = try await WinnerRoleGiver.check(guildID: guildID, client: DiscordClient(token: token),
+                                                              settings: settings, awards: awards)
+                roleChecks[guildID] = problem.map { .problem($0.explanation) } ?? .ready
+            } catch {
+                roleChecks[guildID] = .failed("Couldn't check the bot's permissions — \(WinnerRoleGiver.problem(error))")
+            }
+        }
+    }
+
+    /// Hands roles for awards just revealed on the live stage to the server's giver. Needs the switch on and a token.
+    private func giveWinnerRoles(_ reveals: [WinnerRoles.Reveal], guildID: String) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reveals.isEmpty, !token.isEmpty else { return }
+        let giver = roleGivers[guildID] ?? WinnerRoleGiver(
+            guildID: guildID, client: DiscordClient(token: token),
+            settings: { [weak self] in self?.winnerRoleSettings(guildID: guildID) ?? WinnerRoleSettings() },
+            save: { [weak self] in self?.saveWinnerRoles($0, guildID: guildID) },
+            name: { [weak self] id in self?.shows[guildID]?.show.name(of: id) ?? id })
+        roleGivers[guildID] = giver
+        giver.give(reveals)
     }
 
     // MARK: Reading votes from chat

@@ -400,6 +400,12 @@ nonisolated struct AwardShow: Sendable {
         return Array(ordered.filter { !winnerIDs.contains($0.id) && out.isDisjoint(with: $0.people) }.prefix(count))
     }
 
+    /// The people who'd get a revealed tile's winner role: every tied winner and both halves of a pair, never a bot
+    /// or a hidden person. Empty for a Server Mosts tile.
+    func roleWinners(of tile: Tile) -> Set<String> {
+        Set(tile.winners.flatMap(\.people)).subtracting(botIDs).subtracting(hidden)
+    }
+
     // MARK: Most Wanted
 
     /// The board behind Most Wanted (and any renamed copy of it).

@@ -146,6 +146,24 @@ nonisolated struct ArchiveStore: Sendable {
         try encoder.encode(rule).write(to: likeRuleURL(guildID: guildID), options: .atomic)
     }
 
+    private func winnerRolesURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-winner-roles.json")
+    }
+
+    /// This server's winner role switches and the role IDs found or made for it. Off when never saved.
+    func winnerRoleSettings(guildID: String) -> WinnerRoleSettings {
+        guard let data = try? Data(contentsOf: winnerRolesURL(guildID: guildID)),
+              let settings = try? JSONDecoder().decode(WinnerRoleSettings.self, from: data) else { return WinnerRoleSettings() }
+        return settings
+    }
+
+    func saveWinnerRoleSettings(_ settings: WinnerRoleSettings, guildID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(settings).write(to: winnerRolesURL(guildID: guildID), options: .atomic)
+    }
+
     private func awardSettingsURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-awards.json")
     }

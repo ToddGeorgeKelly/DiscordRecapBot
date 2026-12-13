@@ -34,6 +34,8 @@ nonisolated struct DiscordRole: Decodable, Sendable {
     var position: Int
     /// Created by an integration, like a bot's own role. People can't be given these.
     var managed: Bool
+    /// The role's permission bits as a decimal string, e.g. "268435456" for Manage Roles.
+    var permissions: String? = nil
 }
 
 nonisolated struct DiscordChannel: Decodable, Sendable {

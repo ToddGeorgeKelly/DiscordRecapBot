@@ -36,12 +36,27 @@ struct AwardShowHostView: View {
                             .frame(width: 320)
                         postChannelPicker
                             .frame(width: 320)
+                        Toggle("Give winner roles", isOn: Binding(
+                            get: { model.winnerRoleSettings(guildID: guildID).givesRoles },
+                            set: { on in
+                                var settings = model.winnerRoleSettings(guildID: guildID)
+                                settings.givesRoles = on
+                                model.setWinnerRoleSettings(settings, guildID: guildID)
+                            }))
+                            .help("Each award's winners get its Discord role at the reveal. After Hours awards are skipped by default, since roles are visible server-wide. More options once the show starts.")
+                            .frame(width: 320, alignment: .leading)
                     }
                 }
             }
         }
         .navigationTitle("Award show")
         .onChange(of: session?.show.predicting) { feedback = nil }
+        .task(id: guildID) {
+            // Check the bot's permissions before the show, so there's time to fix them.
+            if model.winnerRoleSettings(guildID: guildID).givesRoles, model.roleChecks[guildID] == nil {
+                model.checkWinnerRoles(guildID: guildID)
+            }
+        }
     }
 
     private func running(_ session: ShowSession) -> some View {
@@ -71,6 +86,8 @@ struct AwardShowHostView: View {
             } footer: {
                 Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host or max awards per person takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
             }
+
+            winnerRolesSection
 
             Section("Stage") {
                 HStack {
@@ -139,6 +156,13 @@ struct AwardShowHostView: View {
         } message: {
             Text("Every tile goes back to not run and all predictions and points are cleared. Award, omit, host, and max awards changes since the show started are picked up.")
         }
+    }
+
+    private var winnerRolesSection: some View {
+        WinnerRolesSection(settings: model.winnerRoleSettings(guildID: guildID), check: model.roleChecks[guildID],
+                           entries: model.roleGivers[guildID]?.entries ?? [],
+                           onChange: { model.setWinnerRoleSettings($0, guildID: guildID) },
+                           onCheck: { model.checkWinnerRoles(guildID: guildID) })
     }
 
     private var hostPicker: some View {

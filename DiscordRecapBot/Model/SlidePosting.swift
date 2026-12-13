@@ -125,10 +125,11 @@ nonisolated struct SlidePost: Identifiable, Sendable {
                 return ([headline] + Self.gifLines(links.compactMap { prefix, link in link.map { (prefix, $0) } }))
                     .joined(separator: "\n")
             }
-            let winners = tile.winners.map(\.label).formatted(.list(type: .and))
-            let headline = "\(tile.award.emoji) **\(tile.award.name)** goes to **\(winners)**!\n\(tile.guessersLine)"
-            let links = tile.winners.map { ("\($0.label)’s go-to GIF: ", show.gif(for: $0, on: tile)?.link) }
-                + show.runnersUp(for: tile.id).map { ("\($0.label): ", show.gif(for: $0, on: tile)?.link) }
+            let guessers = AwardShow.guessersLine(tile.isSplit ? tile.callLabels : tile.correctGuessers.map(\.name))
+            let headline = "\(tile.award.emoji) **\(tile.award.name)**\(Self.winnersText(tile))!\n\(guessers)"
+            let links = tile.everyWinner.map { ("\($0.label)’s go-to GIF: ", show.gif(for: $0, on: tile)?.link) }
+                + (show.runnersUp(for: tile.id) + show.rateRunnersUp(for: tile.id).map(\.entry))
+                    .map { ("\($0.label): ", show.gif(for: $0, on: tile)?.link) }
             return ([headline] + Self.gifLines(links.compactMap { prefix, link in link.map { (prefix, $0) } }))
                 .joined(separator: "\n")
         case .haiku:
@@ -141,6 +142,21 @@ nonisolated struct SlidePost: Identifiable, Sendable {
 }
 
 nonisolated extension SlidePost {
+    /// What follows the award's name on a reveal post, by how it was scored:
+    /// " goes to **Alice**", " goes to **Bob** — 40% of their messages",
+    /// " — most overall: **Alice** (100), per message: **Bob** (40% of their messages)", or for a sweep
+    /// " goes to **Alice** — most overall (300) and per message (60% of their messages)".
+    static func winnersText(_ tile: AwardShow.Tile) -> String {
+        let counted = tile.winners.map(\.label).formatted(.list(type: .and))
+        let count = tile.winners.first.map { AwardShow.format($0.value) } ?? ""
+        let rated = tile.rateWinners.map(\.label).formatted(.list(type: .and))
+        let rate = tile.rateWinners.first.map { "\($0.valueText) \($0.captionText)" } ?? ""
+        if tile.isSweep { return " goes to **\(counted)** — most overall (\(count)) and per message (\(rate))" }
+        if tile.isSplit { return " — most overall: **\(counted)** (\(count)), per message: **\(rated)** (\(rate))" }
+        if !tile.rateWinners.isEmpty { return " goes to **\(rated)** — \(rate)" }
+        return " goes to **\(counted)**"
+    }
+
     /// Discord plays at most this many link previews under one message.
     static let maxGIFLinks = 5
 

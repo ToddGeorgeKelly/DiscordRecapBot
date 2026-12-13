@@ -308,4 +308,58 @@ struct ScoringShowTests {
     @Test func theCSVWithoutAwardsHasNoPerMessageBoards() {
         #expect(!CSVExport.csv(for: recapBoards).contains("per message"))
     }
+
+    // MARK: Posted slide text
+
+    func revealedPost(_ show: AwardShow, _ awardID: String, votes: [(String, String)] = []) -> SlidePost {
+        var session = ShowSession(show: show, haikus: [])
+        session.select(awardID)
+        for (voter, pick) in votes { session.enterPrediction(voterID: voter, text: pick) }
+        session.reveal()
+        return SlidePost(id: 0, slide: .awardRevealed(awardID), session: session, channelID: "c1", channelName: "general")
+    }
+
+    @Test func aPerMessagePostSaysTheRate() {
+        #expect(revealedPost(show(.perMessage), "night_owl", votes: [("eve", "bob")]).content == """
+            🦉 **Night Owl** goes to **Bob** — 40% of their messages!
+            ✅ Eve
+            """)
+    }
+
+    @Test func aBothPostNamesBothWinnersAndWhoEachCallerPicked() {
+        #expect(revealedPost(show(.both), "night_owl", votes: [("eve", "bob"), ("dana", "alice")]).content == """
+            🦉 **Night Owl** — most overall: **Alice** (100), per message: **Bob** (40% of their messages)!
+            ✅ Dana (Alice), Eve (Bob)
+            """)
+    }
+
+    @Test func aSweepPostNamesTheWinnerOnce() {
+        #expect(revealedPost(show(.both, nightOwl: [("alice", 300), ("bob", 80)]), "night_owl", votes: [("eve", "alice")]).content == """
+            🦉 **Night Owl** goes to **Alice** — most overall (300) and per message (60% of their messages)!
+            ✅ Eve
+            """)
+    }
+
+    @Test func aBothPostWithOneSideReadsLikeThatSide() {
+        #expect(revealedPost(show(.both, minMessages: 1000), "night_owl").content == """
+            🦉 **Night Owl** goes to **Alice**!
+            Nobody saw it coming
+            """)
+    }
+
+    @Test func thePerMessageGIFAwardLinksAndPrefetchesTheRateWinnersGIFs() {
+        let alice = GIFRef(key: "tenor:1", label: "a", link: "https://tenor.com/view/a-gif-1", sources: [])
+        let bob = GIFRef(key: "tenor:2", label: "b", link: "https://tenor.com/view/b-gif-2", sources: [])
+        let show = AwardShow(boards: [game.board("messages", [("alice", 500), ("bob", 200)]),
+                                      game.board("gifs", [("alice", 100), ("bob", 80)])],
+                             afterHoursBoards: [], users: game.users, hidden: [], hostID: "host",
+                             gifs: ShowGIFs(byPerson: ["alice": alice, "bob": bob]), scoring: ScoringSettings(mode: .perMessage))
+        #expect(show.gifsToPrefetch.map(\.key) == ["tenor:2", "tenor:1"])
+        #expect(revealedPost(show, "gif").content == """
+            📼 **Reaction GIF Dispenser** goes to **Bob** — 40% of their messages!
+            Nobody saw it coming
+            Bob’s go-to GIF: https://tenor.com/view/b-gif-2
+            Alice: https://tenor.com/view/a-gif-1
+            """)
+    }
 }

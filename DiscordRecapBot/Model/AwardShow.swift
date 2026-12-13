@@ -104,6 +104,9 @@ nonisolated struct AwardShow: Sendable {
         var isMosts: Bool { mosts != nil }
         var guessersLine: String { AwardShow.guessersLine(correctGuessers.map(\.name)) }
 
+        /// Different people won most overall and per message, so the tile has two winners to show.
+        var isSplit: Bool { !winners.isEmpty && !rateWinners.isEmpty && !isSweep }
+
         /// The same people won most overall and per message.
         var isSweep: Bool {
             !winners.isEmpty && Set(winners.map(\.id)) == Set(rateWinners.map(\.id))

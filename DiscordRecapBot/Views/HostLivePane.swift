@@ -15,6 +15,7 @@ struct HostLivePane: View {
             slidePrompt(post, waiting: poster.queue.waiting.count - 1)
         }
         stageSection
+        musicSection
         connectionsSection
         if session.show.predicting != nil {
             predictionsSection
@@ -96,6 +97,53 @@ struct HostLivePane: View {
                 }
                 .controlSize(.large)
             }
+        }
+    }
+
+    // MARK: Music
+
+    /// Stand by, the playing song, and the master volume. Songs and each part's volume are in Settings → Music.
+    private var musicSection: some View {
+        let music = model.music
+        let standingBy = model.isStandingBy(guildID: guildID)
+        return Section {
+            HStack(spacing: 10) {
+                Button(standingBy ? "End Stand By" : "Stand By", systemImage: standingBy ? "play.tv" : "pause.circle") {
+                    withAnimation(.easeInOut(duration: 0.4)) { model.setStandingBy(!standingBy, guildID: guildID) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(standingBy ? .orange : .accentColor)
+                .help(standingBy ? "Take Please stand by down; the stage goes back to where it was"
+                      : "Cover the stage with Please stand by and play its song. Stage keys wait until you take it down.")
+                Spacer()
+                Button("Restart", systemImage: "backward.end.fill") { music.restart() }
+                    .help("Play this part's song again from the start")
+                Button("Skip", systemImage: "forward.end.fill") { music.skip() }
+                    .disabled(music.isSkipped)
+                    .help("Fade this song out; music comes back at the next part of the show, or on Restart")
+            }
+            .controlSize(.large)
+            Label(music.nowPlaying, systemImage: music.settings.muted ? "speaker.slash.fill" : "music.note")
+                .foregroundStyle(music.settings.muted ? .orange : .primary)
+                .lineLimit(1)
+            HStack {
+                Toggle(isOn: Binding(get: { music.settings.muted }, set: { _ in music.toggleMute() })) {
+                    Label("Mute", systemImage: "speaker.slash")
+                }
+                .toggleStyle(.button)
+                .help("Mute the show music (M on the stage)")
+                Slider(value: Binding(get: { Double(music.settings.masterVolume) },
+                                      set: { music.setMasterVolume(Float($0)) }), in: 0...1) {
+                    Text("Music volume")
+                }
+                Text(music.settings.masterVolume, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit()
+                    .frame(width: 44, alignment: .trailing)
+            }
+        } header: {
+            Text("Music")
+        } footer: {
+            Text("The music follows the stage while its window is open. M on the stage mutes it.")
         }
     }
 

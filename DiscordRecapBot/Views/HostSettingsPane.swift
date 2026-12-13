@@ -27,6 +27,7 @@ struct HostSettingsPane: View {
                            check: model.roleChecks[guildID], entries: model.roleGivers[guildID]?.entries ?? [],
                            onChange: { model.setWinnerRoleSettings($0, guildID: guildID) },
                            onCheck: { model.checkWinnerRoles(guildID: guildID) })
+        MusicSettingsSection(music: model.music, title: "5  Music")
     }
 
     // MARK: Host

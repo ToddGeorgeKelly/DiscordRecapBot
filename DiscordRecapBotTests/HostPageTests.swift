@@ -21,6 +21,7 @@ struct HostPageTests {
         #expect(HostPage.SettingsSection.scoring.appliesOnRestart)
         #expect(!HostPage.SettingsSection.channels.appliesOnRestart)
         #expect(!HostPage.SettingsSection.winnerRoles.appliesOnRestart)
+        #expect(!HostPage.SettingsSection.music.appliesOnRestart)
     }
 
     @Test func theRestartBadgeShowsOnlyWhileTheShowRuns() {

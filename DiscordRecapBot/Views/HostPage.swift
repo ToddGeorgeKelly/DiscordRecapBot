@@ -13,15 +13,15 @@ enum HostPage {
 
     /// The Settings pane's sections.
     enum SettingsSection {
-        case host, channels, scoring, winnerRoles
+        case host, channels, scoring, winnerRoles, music
 
         /// The host, max awards, and scoring are baked into the show by `RecapModel.startShow`. Channels and posting
-        /// retarget the running vote poller and slide poster, and winner roles are read at each reveal, so they apply
-        /// right away. (Rare shares, in the scoring section, also apply right away; its help says so.)
+        /// retarget the running vote poller and slide poster, winner roles are read at each reveal, and music settings
+        /// reach the playing song, so they apply right away. (Rare shares, in the scoring section, also apply right away; its help says so.)
         var appliesOnRestart: Bool {
             switch self {
             case .host, .scoring: true
-            case .channels, .winnerRoles: false
+            case .channels, .winnerRoles, .music: false
             }
         }
 

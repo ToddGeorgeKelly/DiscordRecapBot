@@ -306,14 +306,21 @@ private struct RecapRankCard: View {
                 Text(twemoji: "\(rank.emoji) \(rank.title)", size: big ? 30 : 26)
                     .font(.system(size: big ? 30 : 26, weight: .semibold))
                     // A short card with a share has room for one line of title.
-                    .lineLimit(rank.share == nil || big ? 2 : 1)
+                    .lineLimit(rank.share == nil && rank.rate == nil || big ? 2 : 1)
                     .minimumScaleFactor(0.8)
                 Text(rank.value)
                     .font(.system(size: big ? 26 : 22))
                     .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                if let share = rank.share {
+                if let rate = rank.rate {
+                    // A rate rank's value already reads "53% of their messages"; under it, the raw count.
+                    Text(rate.detailText)
+                        .font(.system(size: big ? 15 : 13))
+                        .foregroundStyle(.white.opacity(0.38))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                } else if let share = rank.share {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(twemoji: share.percentText, size: big ? 20 : 18)
                             .font(.system(size: big ? 20 : 18, weight: .semibold))
@@ -420,6 +427,34 @@ extension RecapPreviewData {
 
 #Preview("Recap slide, twelve ranks") {
     RecapSlideView(recap: RecapPreviewData.twelveRanks)
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .frame(width: 1920, height: 1080)
+}
+
+extension RecapPreviewData {
+    /// The twelve-rank recap scored per message: Night owl and GIFs posted are rate ranks.
+    static let perMessage: PersonalRecap = {
+        var recap = twelveRanks
+        let rates: [String: RateBoard.Row] = [
+            "Night owl": RateBoard.Row(id: "max", label: "Max", people: ["max"], rate: 0.21, numerator: 3_911, denominator: 18_402,
+                                       display: .percentOfMessages, unit: RateBoard.Unit(one: "message", many: "messages")),
+            "Got @'d": RateBoard.Row(id: "max", label: "Max", people: ["max"], rate: 1.4, numerator: 1_140, denominator: 814,
+                                     display: .perMessage, unit: RateBoard.Unit(one: "@mention", many: "@mentions")),
+        ]
+        recap.ranks = recap.ranks.map { rank in
+            guard let rate = rates[rank.boardID] else { return rank }
+            var rated = rank
+            rated.rate = rate
+            rated.share = nil
+            rated.value = "\(rate.valueText) \(rate.captionText)"
+            return rated
+        }
+        return recap
+    }()
+}
+
+#Preview("Recap slide, per message ranks") {
+    RecapSlideView(recap: RecapPreviewData.perMessage)
         .environment(\.stageGIFs, StagePreviewData.gifCache)
         .frame(width: 1920, height: 1080)
 }

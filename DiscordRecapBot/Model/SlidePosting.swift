@@ -23,6 +23,8 @@ nonisolated enum Slide: Hashable, Sendable {
     case haiku(String)
     /// The closing prediction scoreboard.
     case scoreboard
+    /// A revealed award's full chart.
+    case chart(String)
 
     /// The slides a change to the show put on stage, in order.
     static func changes(from before: ShowSession, to after: ShowSession) -> [Slide] {
@@ -37,6 +39,9 @@ nonisolated enum Slide: Hashable, Sendable {
         if let tile = after.currentTile, tile.isMosts, tile.state == .revealed, before.show.tile(tile.id)?.state != .revealed {
             slides.append(.awardRevealed(tile.id))
         }
+        if after.isShowingChart, !before.isShowingChart || before.screen != after.screen, let tile = after.currentTile {
+            slides.append(.chart(tile.id))
+        }
         if after.screen != before.screen {
             if let haiku = after.currentHaiku {
                 slides.append(.haiku(haiku.id))
@@ -50,7 +55,7 @@ nonisolated enum Slide: Hashable, Sendable {
     /// The award this slide belongs to, if any.
     var awardID: String? {
         switch self {
-        case .awardOpened(let id), .awardRevealed(let id): id
+        case .awardOpened(let id), .awardRevealed(let id), .chart(let id): id
         case .haiku, .scoreboard: nil
         }
     }
@@ -60,7 +65,7 @@ nonisolated enum Slide: Hashable, Sendable {
     var settle: Duration {
         switch self {
         case .awardRevealed(let id): AwardShow.isMostsID(id) ? .seconds(1) : .seconds(8)
-        case .awardOpened, .haiku, .scoreboard: .seconds(1)
+        case .awardOpened, .haiku, .scoreboard, .chart: .seconds(1)
         }
     }
 }
@@ -89,6 +94,7 @@ nonisolated struct SlidePost: Identifiable, Sendable {
         case .awardRevealed: "the “\(tile?.award.name ?? "award")” winner slide"
         case .haiku: "\(haiku?.author ?? "A")’s haiku slide"
         case .scoreboard: "the final scoreboard slide"
+        case .chart: "the “\(tile?.award.name ?? "award")” full chart slide"
         }
     }
 
@@ -102,6 +108,7 @@ nonisolated struct SlidePost: Identifiable, Sendable {
         case .awardRevealed(let id): "\(id)-winner.png"
         case .haiku(let id): "haiku-\(id).png"
         case .scoreboard: "scoreboard.png"
+        case .chart(let id): "\(id)-chart.png"
         }
     }
 
@@ -142,6 +149,9 @@ nonisolated struct SlidePost: Identifiable, Sendable {
             return "🌸 An accidental haiku by **\(haiku.author)**"
         case .scoreboard:
             return "🔮 **Prediction Scoreboard**"
+        case .chart:
+            guard let tile else { return "" }
+            return "📊 **\(tile.award.name)** — the full board"
         }
     }
 }
@@ -212,7 +222,7 @@ nonisolated struct SlideQueue: Sendable {
             offered.remove(slide)
         case .awardRevealed(let id):
             // A reveal only comes up once a round, so a repeat is a run again revealed without opening voting: new.
-            offered.remove(slide)
+            offered.subtract([slide, .chart(id)])
             // An announcement nobody answered, or one held by a pause, is pointless now, and the scoreboard has changed.
             waiting.removeAll { $0.slide == .awardOpened(id) }
             if isPaused { ready.removeAll { $0.slide == .awardOpened(id) } }

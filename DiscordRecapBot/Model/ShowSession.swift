@@ -21,6 +21,8 @@ nonisolated struct ShowSession: Sendable {
     let haikus: [Haiku.Found]
     /// Picked haiku IDs, in the order they were picked.
     private var pickedHaikuIDs: [String] = []
+    /// The award on screen shows its full chart instead of the winners. Only after its reveal.
+    private(set) var isShowingChart = false
 
     init(show: AwardShow, haikus: [Haiku.Found]) {
         self.show = show
@@ -42,7 +44,31 @@ nonisolated struct ShowSession: Sendable {
         guard let tile = show.tile(awardID) else { return false }
         if tile.state == .notRun, !show.open(awardID) { return false }
         screen = .award(awardID)
+        isShowingChart = false
         return true
+    }
+
+    /// Whether the award on screen is revealed and has a chart to show.
+    var canShowChart: Bool {
+        guard let tile = currentTile, tile.state == .revealed else { return false }
+        return show.chart(for: tile.id) != nil
+    }
+
+    /// The chart on screen, if the award on screen shows it.
+    var currentChart: AwardShow.Chart? {
+        guard isShowingChart, let tile = currentTile else { return nil }
+        return show.chart(for: tile.id)
+    }
+
+    /// Swaps the revealed award's winners for its full chart.
+    mutating func showChart() {
+        guard canShowChart else { return }
+        isShowingChart = true
+    }
+
+    /// Back from the chart to the winners.
+    mutating func hideChart() {
+        isShowingChart = false
     }
 
     /// Picks Winner or Number for the award in play, before its voting opens.
@@ -63,12 +89,16 @@ nonisolated struct ShowSession: Sendable {
     mutating func backToGrid() {
         show.close()
         screen = .grid
+        isShowingChart = false
     }
 
     /// Resets a tile and takes back its points. On that award's own screen, votes reopen right away.
     mutating func runAgain(_ awardID: String) {
         show.runAgain(awardID)
-        if screen == .award(awardID) { show.open(awardID) }
+        if screen == .award(awardID) {
+            show.open(awardID)
+            isShowingChart = false
+        }
     }
 
     /// Shows or leaves out the Server Mosts column. Leaving it out while one of its tiles is on stage goes back to the grid.

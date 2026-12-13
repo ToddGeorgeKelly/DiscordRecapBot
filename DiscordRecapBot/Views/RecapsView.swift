@@ -7,6 +7,8 @@ struct RecapsView: View {
     var profileProgress: DownloadProgress?
     /// When the rare awards' ranks show their share of the total, as the host set it on the Award show page.
     var rareShares = ShareOfTotal.RareRule()
+    /// The show's scoring mode, which decides count or per-message ranks.
+    var scoring = ScoringSettings()
     /// The Release recaps switch, `!recap` channel, and request log.
     let release: RecapReleasePanel
     @State private var selectedID: String?
@@ -54,7 +56,7 @@ struct RecapsView: View {
         if members.isEmpty {
             ContentUnavailableView("No recaps yet", systemImage: "person.crop.rectangle",
                                    description: Text("Everyone here is omitted or has nothing to show."))
-        } else if let id = selectedID, let recap = results.recap(for: id, rareShares: rareShares) {
+        } else if let id = selectedID, let recap = results.recap(for: id, rareShares: rareShares, scoring: scoring) {
             VStack(alignment: .leading, spacing: 12) {
                 GeometryReader { proxy in
                     let size = RecapSlideView.size

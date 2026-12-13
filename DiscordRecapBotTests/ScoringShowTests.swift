@@ -219,4 +219,63 @@ struct ScoringShowTests {
         let both = ScoringSettings(mode: .both, minMessages: 1)
         #expect(results.makeShow(hostID: "", scoring: both).scoring == both)
     }
+
+    // MARK: !recap ranks
+
+    /// Same night owls as the show: Bob 40%, Alice 20%; Carl has too few messages.
+    var recapBoards: [Leaderboard] {
+        [game.board("messages", [("alice", 500), ("bob", 200), ("dana", 100), ("carl", 50)]),
+         game.board("nightOwl", [("alice", 100), ("bob", 80), ("carl", 40)])]
+    }
+
+    func nightOwlRank(_ userID: String, _ mode: ScoringSettings.Mode) -> PersonalRecap.Rank? {
+        PersonalRecap.bestRanks(for: userID, boards: recapBoards, awards: Award.all, scoring: ScoringSettings(mode: mode), limit: 100)
+            .first { $0.boardID == "nightOwl" }
+    }
+
+    @Test func totalsRanksAreCounts() throws {
+        let bob = try #require(nightOwlRank("bob", .totals))
+        #expect(bob.rank == 2)
+        #expect(bob.rate == nil)
+        #expect(bob.value == "80")
+    }
+
+    @Test func perMessageRanksAreRatesWithTheirText() throws {
+        let bob = try #require(nightOwlRank("bob", .perMessage))
+        #expect(bob.rank == 1)
+        #expect(bob.entrants == 2, "Alice and Bob qualify above 0%")
+        #expect(bob.rate?.valueText == "40%")
+        #expect(bob.value == "40% of their messages")
+        #expect(bob.share == nil)
+        #expect(nightOwlRank("alice", .perMessage)?.rank == 2)
+        // Yapper isn't rate-able.
+        #expect(PersonalRecap.bestRanks(for: "bob", boards: recapBoards, awards: Award.all,
+                                        scoring: ScoringSettings(mode: .perMessage)).first { $0.boardID == "messages" }?.rate == nil)
+    }
+
+    @Test func someoneBelowTheMinimumKeepsTheirCountRank() throws {
+        let carl = try #require(nightOwlRank("carl", .perMessage))
+        #expect(carl.rank == 3)
+        #expect(carl.rate == nil)
+    }
+
+    @Test func bothKeepsWhicheverRankIsBetter() throws {
+        let bob = try #require(nightOwlRank("bob", .both))
+        #expect(bob.rank == 1)
+        #expect(bob.rate != nil)
+        let alice = try #require(nightOwlRank("alice", .both))
+        #expect(alice.rank == 1)
+        #expect(alice.rate == nil)
+    }
+
+    @Test func recapAwardsFollowTheScoringMode() {
+        let names = ["alice": "Alice", "bob": "Bob"]
+        func won(_ userID: String, _ mode: ScoringSettings.Mode) -> Bool {
+            PersonalRecap.awardsWon(by: userID, awards: Award.all, boards: recapBoards, names: names,
+                                    scoring: ScoringSettings(mode: mode)).contains { $0.id == "night_owl" }
+        }
+        #expect(won("alice", .totals) && !won("bob", .totals))
+        #expect(!won("alice", .perMessage) && won("bob", .perMessage))
+        #expect(won("alice", .both) && won("bob", .both))
+    }
 }

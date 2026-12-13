@@ -537,6 +537,25 @@ final class RecapModel {
         }
     }
 
+    /// Scoring modes picked this session, by guild ID. Anything else is read from disk.
+    private var scoringPicks: [String: ScoringSettings] = [:]
+
+    /// How this server's rate-able awards are scored: Totals, Per message, or Both, with the message minimum.
+    func scoringSettings(guildID: String) -> ScoringSettings {
+        scoringPicks[guildID] ?? store.scoringSettings(guildID: guildID)
+    }
+
+    /// Saves the scoring mode. The show picks it up when it next starts or restarts; `!recap` ranks and the CSV
+    /// use it straight away.
+    func setScoringSettings(_ settings: ScoringSettings, guildID: String) {
+        scoringPicks[guildID] = settings
+        do {
+            try store.saveScoringSettings(settings, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save the scoring mode: \(error.localizedDescription)"
+        }
+    }
+
     /// Rare-award share rules picked this session, by guild ID. Anything else is read from disk.
     private var rareShareRules: [String: ShareOfTotal.RareRule] = [:]
 
@@ -560,7 +579,7 @@ final class RecapModel {
     func startShow(guildID: String) {
         guard let results = results[guildID] else { return }
         let show = results.makeShow(hostID: showHostID(guildID: guildID) ?? "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID),
-                                    rareShares: rareShareRule(guildID: guildID))
+                                    rareShares: rareShareRule(guildID: guildID), scoring: scoringSettings(guildID: guildID))
         shows[guildID] = ShowSession(show: show, haikus: results.haikus)
         // Download the GIF slides' GIFs now, so their reveals don't wait on them.
         gifPrefetches[guildID]?.cancel()
@@ -782,7 +801,8 @@ final class RecapModel {
         }
         guard roleChecks[guildID] != .checking else { return }
         let settings = winnerRoleSettings(guildID: guildID)
-        let show = shows[guildID]?.show ?? results[guildID]?.makeShow(hostID: "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID))
+        let show = shows[guildID]?.show ?? results[guildID]?.makeShow(hostID: "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID),
+                                                                      scoring: scoringSettings(guildID: guildID))
         let awards = (show?.tiles.flatMap(\.tiles) ?? []).filter { tile in
             !tile.isMosts && (settings.includesAfterHours || tile.award.column != .afterHours)
         }.map(\.award)
@@ -917,7 +937,7 @@ final class RecapModel {
             fetch: { try await client.messages(channelID: $0, after: $1) },
             recap: { [weak self] in
                 guard let self else { return nil }
-                return results[guildID]?.recap(for: $0, rareShares: rareShareRule(guildID: guildID))
+                return results[guildID]?.recap(for: $0, rareShares: rareShareRule(guildID: guildID), scoring: scoringSettings(guildID: guildID))
             },
             send: { [weak self] channelID, replyTo, answer in
                 switch answer {

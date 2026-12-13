@@ -8,9 +8,13 @@ import Foundation
 ///   boards, single-message boards, After Hours, and the "10+ club" copy of Messages sent are left out, as are boards
 ///   whose every award the host hid.
 /// - A rank counts only people above zero, and equal values share a rank (two people tied at the top are both 1st).
+/// - Ranks follow the scoring mode: Totals ranks counts; Per message ranks a rate-able award's board by rate (among
+///   people with the minimum messages); Both keeps whichever of the two is better (lower rank, then more people on the
+///   board, then the count). Someone below the minimum keeps their count rank.
 /// - The best `rankLimit` ranks are kept: lowest rank first, then the board with more people on it (1st of 30 beats
 ///   1st of 3), then the board's order in the results.
-/// - Awards are the true winners (no per-person limit) of the shown awards, ties and pairs included, in grid order.
+/// - Awards are the true winners (no per-person limit) of the shown awards, ties and pairs included, in grid order;
+///   with the scoring mode, a rate-able award goes to its per-message winner too (or instead, in Per message).
 /// - Favorites skip NSFW channels and bots, so the slide is safe to post anywhere.
 nonisolated struct PersonalRecap: Hashable, Sendable {
     /// How many ranks the slide has room for.
@@ -26,8 +30,11 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
         var entrants: Int
         /// The person's value with its unit, e.g. "18,402" or "96 days".
         var value: String
-        /// Their slice of the server-wide total, e.g. "17% of all messages", on boards that have one.
+        /// Their slice of the server-wide total, e.g. "17% of all messages", on boards that have one. Never on a rate rank.
         var share: ShareOfTotal.Share? = nil
+        /// Their per-message row when this is a rate rank ("53%", "of their messages", "412 of 777"); nil for a count rank.
+        /// `value` then reads "53% of their messages".
+        var rate: RateBoard.Row? = nil
         var id: String { boardID }
     }
 
@@ -80,27 +87,48 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
     ]
 
     /// The person's best ranks, best first. `awards` supply each board's emoji (and a custom award's name);
-    /// boards in `hiddenBoardIDs` are skipped. `shares` give each rank its share of the server-wide total.
+    /// boards in `hiddenBoardIDs` are skipped. `shares` give each rank its share of the server-wide total. `scoring`
+    /// decides whether a rate-able award's board ranks by count or by rate.
     static func bestRanks(for userID: String, boards: [Leaderboard], awards: [Award], hiddenBoardIDs: Set<String> = [],
-                          shares: ShareOfTotal = ShareOfTotal(), limit: Int = rankLimit) -> [Rank] {
+                          shares: ShareOfTotal = ShareOfTotal(), scoring: ScoringSettings = ScoringSettings(),
+                          limit: Int = rankLimit) -> [Rank] {
         let ranks = boards.enumerated().compactMap { index, board -> (rank: Rank, order: Int)? in
             guard !skippedCategories.contains(board.category), !skippedBoardIDs.contains(board.id),
                   !hiddenBoardIDs.contains(board.id),
                   board.entries.allSatisfy({ $0.people == [$0.id] }),
                   let mine = board.entries.first(where: { $0.id == userID }), mine.value > 0 else { return nil }
             let award = awards.first { $0.boardID == board.id }
-            let rank = Rank(boardID: board.id, emoji: award?.emoji ?? boardEmoji[board.id] ?? "📊",
+            var rank = Rank(boardID: board.id, emoji: award?.emoji ?? boardEmoji[board.id] ?? "📊",
                             title: award.map { $0.isCustom ? $0.name : board.title } ?? board.title,
                             rank: 1 + board.entries.count { $0.value > mine.value },
                             entrants: board.entries.count { $0.value > 0 },
                             value: valueText(mine, boardID: board.id),
                             share: shares.share(value: mine.value, boardID: board.id))
+            if let rated = rateRank(for: userID, boardID: board.id, boards: boards, awards: awards, scoring: scoring),
+               scoring.mode == .perMessage || (rated.rank, -rated.entrants) < (rank.rank, -rank.entrants) {
+                rank.rank = rated.rank
+                rank.entrants = rated.entrants
+                rank.rate = rated.row
+                rank.value = "\(rated.row.valueText) \(rated.row.captionText)"
+                rank.share = nil
+            }
             return (rank, index)
         }
         return ranks
             .sorted { ($0.rank.rank, -$0.rank.entrants, $0.order) < ($1.rank.rank, -$1.rank.entrants, $1.order) }
             .prefix(limit)
             .map(\.rank)
+    }
+
+    /// The person's rank on a rate-able award's per-message board, when the mode uses rates, the board is a rate-able
+    /// award's, and they have the minimum messages and a rate above zero.
+    private static func rateRank(for userID: String, boardID: String, boards: [Leaderboard], awards: [Award],
+                                 scoring: ScoringSettings) -> (rank: Int, entrants: Int, row: RateBoard.Row)? {
+        guard scoring.mode.usesRates,
+              let award = awards.first(where: { $0.boardID == boardID && RateBoard.isRateable($0.id) }),
+              let board = RateBoard.board(awardID: award.id, boards: boards, minMessages: scoring.minMessages),
+              let mine = board.rows.first(where: { $0.id == userID }), mine.rate > 0 else { return nil }
+        return (1 + board.rows.count { $0.rate > mine.rate }, board.rows.count { $0.rate > 0 }, mine)
     }
 
     /// Boards every one of whose awards the host chose to hide. A board shared with a shown award stays.
@@ -129,16 +157,16 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
     // MARK: Awards
 
     /// The awards this person won, in grid order. `awards` should be the shown ones; `boards` have hidden people taken out.
-    /// `names` turns a partner's or co-winner's ID into their name.
-    static func awardsWon(by userID: String, awards: [Award], boards: [Leaderboard], names: [String: String]) -> [WonAward] {
+    /// `names` turns a partner's or co-winner's ID into their name. `scoring` decides who wins the rate-able awards;
+    /// in Both, either winner has won it, and it's shared with nobody unless they tied on their side.
+    static func awardsWon(by userID: String, awards: [Award], boards: [Leaderboard], names: [String: String],
+                          scoring: ScoringSettings = ScoringSettings()) -> [WonAward] {
         let ordered = Award.Column.allCases.flatMap { $0.awards(from: awards) }
-        let contests = ordered.compactMap { award -> AwardCap.Contest? in
-            guard let board = boards.first(where: { $0.id == award.boardID }) else { return nil }
-            return AwardCap.Contest(awardID: award.id, pick: award.pick, entries: board.entries)
-        }
-        let winners = AwardCap.apply(to: contests, limit: nil).winners
+        let rateBoards = scoring.rateBoards(for: ordered, boards: boards)
+        let outcome = AwardCap.apply(to: scoring.contests(for: ordered, boards: boards, rateBoards: rateBoards), limit: nil)
         return ordered.compactMap { award in
-            guard let entries = winners[award.id], entries.contains(where: { $0.people.contains(userID) }) else { return nil }
+            let sides = [outcome.winners(of: award.id, .count), outcome.winners(of: award.id, .perMessage)]
+            guard let entries = sides.first(where: { $0.contains { $0.people.contains(userID) } }) else { return nil }
             let others = entries.flatMap { entry in
                 entry.people.isEmpty ? [entry.id] : entry.people
             }.filter { $0 != userID }
@@ -210,16 +238,17 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
 
 nonisolated extension ServerResults {
     /// This person's recap, or nil for a bot, someone hidden from the results, or someone with nothing to show.
-    /// `rareShares` is when the rare awards' ranks show their share of the total.
-    func recap(for userID: String, rareShares: ShareOfTotal.RareRule = ShareOfTotal.RareRule()) -> PersonalRecap? {
+    /// `rareShares` is when the rare awards' ranks show their share of the total; `scoring` is the show's scoring mode.
+    func recap(for userID: String, rareShares: ShareOfTotal.RareRule = ShareOfTotal.RareRule(),
+               scoring: ScoringSettings = ScoringSettings()) -> PersonalRecap? {
         guard let user = archive.users[userID], !user.isBot, !hidden.contains(userID) else { return nil }
         let awards = shownAwards(self.awards)
         var recap = PersonalRecap(userID: userID, name: user.displayName, serverName: archive.guildName)
         recap.awards = PersonalRecap.awardsWon(by: userID, awards: awards, boards: boards,
-                                               names: archive.users.mapValues(\.displayName))
+                                               names: archive.users.mapValues(\.displayName), scoring: scoring)
         recap.ranks = PersonalRecap.bestRanks(for: userID, boards: boards, awards: self.awards,
                                               hiddenBoardIDs: PersonalRecap.hiddenBoardIDs(awards: self.awards, settings: awardSettings),
-                                              shares: shares(rareRule: rareShares))
+                                              shares: shares(rareRule: rareShares), scoring: scoring)
         if let liked = PersonalRecap.likedMessage(by: userID, in: mostLiked, hidden: hidden) {
             recap.likedMessage = liked
             recap.likeCountLabel = mostLiked.rule.countLabel(liked.likes)

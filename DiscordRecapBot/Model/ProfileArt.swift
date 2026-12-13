@@ -61,11 +61,14 @@ nonisolated struct ProfileArt: Hashable, Sendable {
     var hasAnimatedBanner: Bool { bannerHash?.hasPrefix("a_") == true }
     var hasAnimatedDecoration: Bool { Self.safe(decorationAsset)?.hasPrefix("a_") == true }
 
-    /// The banner as a PNG, or with `animated` a GIF when it moves (a still banner stays a PNG). Nil when they have none.
+    /// The banner as a PNG, or as a GIF when it moves (a still banner stays a PNG). Nil when they have none.
+    /// An animated banner is the GIF even without `animated`: Discord's PNG of it is the first frame, often black while
+    /// it fades in, so its still is picked from the GIF instead (see `AvatarCache.stillData(for:)`). `animated` marks it
+    /// for playing; both share one cached file.
     func banner(animated: Bool = false) -> CDNImage? {
         guard let hash = bannerHash, let user = safeUserID else { return nil }
         let moving = animated && hasAnimatedBanner
-        let ext = moving ? "gif" : "png"
+        let ext = hasAnimatedBanner ? "gif" : "png"
         let isGuild = Self.safe(guildBannerHash) != nil
         let path = isGuild ? "guilds/\(guildID)/users/\(user)/banners/\(hash).\(ext)" : "banners/\(user)/\(hash).\(ext)"
         guard !isGuild || Self.safe(guildID) != nil,

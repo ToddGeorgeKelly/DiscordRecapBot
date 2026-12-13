@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Downloads people's avatars from Discord's CDN once and keeps them on disk, next to the archives,
 /// so the stage can draw them offline. The CDN is public, so no bot token is sent.
@@ -54,10 +55,38 @@ nonisolated struct AvatarCache: Sendable {
         await imageData(for: image) == nil ? nil : fileURL(for: image)
     }
 
+    /// Where the still picture of a banner or decoration is: a GIF's chosen frame (see `BannerStill`) is kept as a PNG
+    /// next to it; anything else is its own still.
+    func stillFileURL(for image: CDNImage) -> URL {
+        guard image.fileName.hasSuffix(".gif") else { return fileURL(for: image) }
+        return directory.appending(path: image.fileName.dropLast(".gif".count) + "-still.png")
+    }
+
+    /// The still picture's bytes if its file is on disk, without downloading. For a GIF whose still hasn't been picked
+    /// yet, picks it from the cached GIF and saves it. Nil when it was never downloaded.
+    func cachedStillData(for image: CDNImage) -> Data? {
+        let stillFile = stillFileURL(for: image)
+        if let still = try? Data(contentsOf: stillFile) { return still }
+        guard stillFile != fileURL(for: image), let gif = try? Data(contentsOf: fileURL(for: image)),
+              let still = BannerStill.png(fromAnimated: gif) else { return nil }
+        try? still.write(to: stillFile, options: .atomic)
+        return still
+    }
+
+    /// The still picture's bytes, downloading the image first if needed. Nil when the download fails.
+    @concurrent func stillData(for image: CDNImage) async -> Data? {
+        if let still = cachedStillData(for: image) { return still }
+        guard await imageData(for: image) != nil else { return nil }
+        return cachedStillData(for: image)
+    }
+
     private func download(_ url: URL, to file: URL) async -> Data? {
         if let cached = try? Data(contentsOf: file) { return cached }
         guard let (data, response) = try? await transport.data(for: URLRequest(url: url)),
-              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
+              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
+            profileLog.error("download failed: \(url.absoluteString, privacy: .public)")
+            return nil
+        }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
         return data

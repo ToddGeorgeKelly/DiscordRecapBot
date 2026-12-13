@@ -65,8 +65,8 @@ struct ProfileBackdropTests {
     @Test func movesOnlyWhenAllowedAndTheBannerIsAnimated() {
         let animated = art(banner: "a_moves")
         #expect(ProfileBackdrop(art: animated, animates: true).moving?.fileName == "banner-42-a_moves.gif")
-        #expect(ProfileBackdrop(art: animated, animates: true).still?.fileName == "banner-42-a_moves.png",
-                "the still shows while the GIF loads")
+        #expect(ProfileBackdrop(art: animated, animates: true).still?.fileName == "banner-42-a_moves.gif",
+                "the still (its most visible frame) shows while the GIF loads")
         #expect(ProfileBackdrop(art: animated, animates: false).moving == nil)
         #expect(ProfileBackdrop(art: animated, animates: true, isSnapshot: true).moving == nil, "posted images are still")
         #expect(ProfileBackdrop(art: animated, animates: true, reduceMotion: true).moving == nil)
@@ -77,7 +77,7 @@ struct ProfileBackdropTests {
 
     @Test func aStillPictureNeedsTheStillBannerAndFrameDownloadedFirst() {
         let both = art(banner: "a_moves", decoration: "a_frame")
-        #expect(both.stillDownloads.map(\.fileName) == ["banner-42-a_moves.png", "decoration-a_frame.png"])
+        #expect(both.stillDownloads.map(\.fileName) == ["banner-42-a_moves.gif", "decoration-a_frame.png"])
         #expect(art(decoration: "frame").stillDownloads.map(\.fileName) == ["decoration-frame.png"])
         #expect(art().stillDownloads.isEmpty)
     }

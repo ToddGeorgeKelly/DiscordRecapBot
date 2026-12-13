@@ -687,7 +687,7 @@ final class RecapModel {
             // A lone winner's banner goes behind their reveal; the live stage has usually fetched it already.
             if let tile = post.session.currentTile, let winnerID = ProfileBackdrop.soloWinnerID(tile.winners),
                let banner = avatars.art(userID: winnerID)?.banner() {
-                _ = await AvatarCache.standard.imageData(for: banner)
+                _ = await AvatarCache.standard.stillData(for: banner)
             }
             return await SlideRenderer.png(of: post.session, serverName: archive?.guildName ?? "Server",
                                            avatars: avatars, gifs: gifCache())
@@ -907,7 +907,7 @@ final class RecapModel {
     private func recapPNG(_ recap: PersonalRecap, guildID: String) async -> Data? {
         let avatars = avatars(guildID: guildID)
         if let user = avatars.users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
-        for image in avatars.art(userID: recap.userID)?.stillDownloads ?? [] { _ = await AvatarCache.standard.imageData(for: image) }
+        for image in avatars.art(userID: recap.userID)?.stillDownloads ?? [] { _ = await AvatarCache.standard.stillData(for: image) }
         let gifs = gifCache()
         if let gif = recap.favorites.gif { await gifs.prefetch([gif]) }
         return await SlideRenderer.png(of: recap, avatars: avatars, gifs: gifs)

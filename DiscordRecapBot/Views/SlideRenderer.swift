@@ -45,10 +45,9 @@ extension StageAvatars {
         return NSImage(data: data)
     }
 
-    /// A banner or decoration if it's already in the cache, read from disk right now. Nil when there's no cache
-    /// or it was never downloaded.
+    /// A banner's or decoration's still picture if it's already in the cache, read from disk right now (an animated
+    /// banner's most visible frame, see `BannerStill`). Nil when there's no cache or it was never downloaded.
     func cachedImage(_ image: CDNImage) -> NSImage? {
-        guard let file = cache?.fileURL(for: image), let data = try? Data(contentsOf: file) else { return nil }
-        return NSImage(data: data)
+        cache?.cachedStillData(for: image).flatMap(NSImage.init(data:))
     }
 }

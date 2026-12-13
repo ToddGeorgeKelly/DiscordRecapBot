@@ -1,4 +1,8 @@
 import Foundation
+import os
+
+/// Diagnostics for profile fetches and banner downloads (read with `log show --predicate 'subsystem == "DiscordRecapBot"'`).
+nonisolated let profileLog = Logger(subsystem: "DiscordRecapBot", category: "profiles")
 
 /// Fetched profiles (banner and profile color) kept on disk next to the archives, one small file per person,
 /// so they're fetched once rather than on every scan.
@@ -65,6 +69,7 @@ nonisolated struct ProfileFetcher: Sendable {
     @concurrent func fetch(_ userIDs: [String], refresh: Bool = false,
                            onEvent: @Sendable (Event) async -> Void = { _ in }) async -> [String: UserProfile] {
         let pending = userIDs.filter { refresh || cache.profile(userID: $0) == nil }
+        profileLog.notice("fetch: \(userIDs.count) people, \(pending.count) to fetch (refresh \(refresh)) into \(cache.directory.path, privacy: .public)")
         await onEvent(.started(userIDs: pending))
         var fetched: [String: UserProfile] = [:]
         for userID in pending {
@@ -75,10 +80,13 @@ nonisolated struct ProfileFetcher: Sendable {
             } catch DiscordError.http(status: 404, _) {
                 profile = UserProfile()
             } catch {
+                profileLog.error("user \(userID, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                 await onEvent(.fetched(userID: userID, profile: nil))
                 continue
             }
-            try? cache.save(profile, userID: userID)
+            do { try cache.save(profile, userID: userID) } catch {
+                profileLog.error("user \(userID, privacy: .public) not saved: \(String(describing: error), privacy: .public)")
+            }
             fetched[userID] = profile
             await onEvent(.fetched(userID: userID, profile: profile))
         }

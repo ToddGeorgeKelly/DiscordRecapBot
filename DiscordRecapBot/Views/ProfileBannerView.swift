@@ -1,4 +1,5 @@
 import ImageIO
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -50,9 +51,14 @@ struct ProfileBannerView: View {
                 guard !isSnapshot, let cache = avatars.cache, let image = backdrop.still else { return }
                 // Only a banner that isn't on disk yet shimmers, so cached ones don't flash.
                 isDownloading = !FileManager.default.fileExists(atPath: cache.fileURL(for: image).path)
-                let data = await cache.imageData(for: image)
+                // An animated banner's still is its most visible frame, not the GIF's first.
+                let data = await cache.stillData(for: image)
+                let decoded = data.flatMap(NSImage.init(data:))
+                if let data, decoded == nil {
+                    profileLog.error("banner won't decode: \(image.fileName, privacy: .public), \(data.count) bytes")
+                }
                 withAnimation(.easeIn(duration: 0.2)) {
-                    still = data.flatMap(NSImage.init(data:))
+                    still = decoded
                     isDownloading = false
                 }
                 guard let moving = backdrop.moving, let file = await cache.file(for: moving),

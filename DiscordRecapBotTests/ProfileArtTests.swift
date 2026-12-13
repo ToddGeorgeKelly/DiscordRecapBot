@@ -69,8 +69,13 @@ struct ProfileArtTests {
 
     @Test func buildsStillAndAnimatedBannerURLsPreferringTheServerBanner() {
         let global = art(global: "a_glob")
-        #expect(global.banner()?.url.absoluteString == "https://cdn.discordapp.com/banners/42/a_glob.png?size=1024")
+        // An animated banner's PNG is its first frame, often black while it fades in, so its still comes from the GIF
+        // too (see `BannerStill`), from the same cached file the stage plays.
+        #expect(global.banner()?.url.absoluteString == "https://cdn.discordapp.com/banners/42/a_glob.gif?size=1024")
+        #expect(global.banner()?.fileName == "banner-42-a_glob.gif")
+        #expect(global.banner()?.isAnimated == false)
         #expect(global.banner(animated: true)?.url.absoluteString == "https://cdn.discordapp.com/banners/42/a_glob.gif?size=1024")
+        #expect(global.banner(animated: true)?.fileName == "banner-42-a_glob.gif")
         #expect(global.banner(animated: true)?.isAnimated == true)
         #expect(global.hasAnimatedBanner)
 

@@ -70,6 +70,11 @@ nonisolated struct ShowSession: Sendable {
         if case .award(let id) = screen, show.tile(id) == nil { screen = .grid }
     }
 
+    /// When the rare awards show their share of the total. Takes effect on the stage right away.
+    mutating func setRareShares(_ rule: ShareOfTotal.RareRule) {
+        show.shares.rareRule = rule
+    }
+
     /// The stage's Space key: reveal, then back to the grid; in the finale, the next slide.
     mutating func advance() {
         switch screen {

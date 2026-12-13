@@ -44,6 +44,8 @@ nonisolated struct ServerResults: Sendable {
     private var allMostLikedBoard: Leaderboard?
     /// Everyone's favorite emoji and GIF for their `!recap` slide, NSFW channels left out.
     private(set) var recapFavorites: [String: PersonalRecap.Favorites] = [:]
+    /// Server-wide totals for "17% of all messages", summed before hidden people are taken out.
+    private var shareTotals = ShareOfTotal()
 
     /// Built-in awards as renamed, then custom awards.
     var awards: [Award] { customAwards.mainAwards }
@@ -119,11 +121,12 @@ nonisolated struct ServerResults: Sendable {
     /// A fresh awards show with this server's awards, renames, cut settings, and hidden people.
     /// After Hours tiles are on when the server has NSFW channels, as in the sidebar.
     /// `maxAwardsPerPerson` is the host's limit for the show only (nil = none); the sidebar keeps the true winners.
-    func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil) -> AwardShow {
+    /// `rareShares` is when the rare awards show their share of the total.
+    func makeShow(hostID: String, maxAwardsPerPerson: Int? = nil, rareShares: ShareOfTotal.RareRule = ShareOfTotal.RareRule()) -> AwardShow {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
                              awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson,
                              serverMosts: serverMosts.stats, gifs: serverMosts.gifs, mentioners: mentioners,
-                             mostLiked: mostLiked)
+                             mostLiked: mostLiked, shares: shares(rareRule: rareShares))
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }
@@ -134,6 +137,14 @@ nonisolated struct ServerResults: Sendable {
         boards = (allBoards + [allMostLikedBoard].compactMap(\.self) + allCustomBoards).map { $0.omitting(hidden) }
         haikus = allHaikus.filter { !hidden.contains($0.authorID) }
         afterHoursBoards = allAfterHoursBoards.map { $0.omitting(hidden) }
+        shareTotals = ShareOfTotal(boards: allBoards + allCustomBoards + allAfterHoursBoards, customAwards: customAwards.awards)
+    }
+
+    /// Each winner's share of the server-wide total, hidden people counted, with this rule for the rare awards.
+    func shares(rareRule: ShareOfTotal.RareRule = ShareOfTotal.RareRule()) -> ShareOfTotal {
+        var shares = shareTotals
+        shares.rareRule = rareRule
+        return shares
     }
 
     mutating func setOmitsFormerMembers(_ omits: Bool) {
@@ -525,10 +536,30 @@ final class RecapModel {
         }
     }
 
+    /// Rare-award share rules picked this session, by guild ID. Anything else is read from disk.
+    private var rareShareRules: [String: ShareOfTotal.RareRule] = [:]
+
+    /// When this server's rare awards (haikus, pangrams…) show their share of the total, on stage and on `!recap` slides.
+    func rareShareRule(guildID: String) -> ShareOfTotal.RareRule {
+        rareShareRules[guildID] ?? store.rareShareRule(guildID: guildID)
+    }
+
+    /// Saves the rare-award share rule and applies it to a running show straight away.
+    func setRareShareRule(_ rule: ShareOfTotal.RareRule, guildID: String) {
+        rareShareRules[guildID] = rule
+        shows[guildID]?.setRareShares(rule)
+        do {
+            try store.saveRareShareRule(rule, guildID: guildID)
+        } catch {
+            errorMessage = "Couldn't save when rare awards show their share: \(error.localizedDescription)"
+        }
+    }
+
     /// Starts (or restarts) a server's awards show from its current results, settings, host, and max awards per person.
     func startShow(guildID: String) {
         guard let results = results[guildID] else { return }
-        let show = results.makeShow(hostID: showHostID(guildID: guildID) ?? "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID))
+        let show = results.makeShow(hostID: showHostID(guildID: guildID) ?? "", maxAwardsPerPerson: maxAwardsPerPerson(guildID: guildID),
+                                    rareShares: rareShareRule(guildID: guildID))
         shows[guildID] = ShowSession(show: show, haikus: results.haikus)
         // Download the GIF slides' GIFs now, so their reveals don't wait on them.
         gifPrefetches[guildID]?.cancel()
@@ -883,7 +914,10 @@ final class RecapModel {
         let responder = RecapResponder(
             channelID: channelID, channelName: channelName(channelID, guildID: guildID), cursor: release.startCursor(now: .now),
             fetch: { try await client.messages(channelID: $0, after: $1) },
-            recap: { [weak self] in self?.results[guildID]?.recap(for: $0) },
+            recap: { [weak self] in
+                guard let self else { return nil }
+                return results[guildID]?.recap(for: $0, rareShares: rareShareRule(guildID: guildID))
+            },
             send: { [weak self] channelID, replyTo, answer in
                 switch answer {
                 case .text(let text):

@@ -299,6 +299,23 @@ nonisolated struct ArchiveStore: Sendable {
         try saveID(limit.flatMap { $0 > 0 ? String($0) : nil }, at: maxAwardsURL(guildID: guildID))
     }
 
+    private func rareSharesURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-rare-shares.txt")
+    }
+
+    /// When this server's rare awards show their share of the total, e.g. "atLeast 10". Always when nothing's saved.
+    func rareShareRule(guildID: String) -> ShareOfTotal.RareRule {
+        guard let parts = readID(at: rareSharesURL(guildID: guildID))?.split(separator: " "),
+              let mode = parts.first.flatMap({ ShareOfTotal.RareRule.Mode(rawValue: String($0)) }) else { return ShareOfTotal.RareRule() }
+        let minimum = parts.dropFirst().first.flatMap { Int($0) } ?? ShareOfTotal.RareRule.defaultMinimum
+        return ShareOfTotal.RareRule(mode: mode, minimum: minimum)
+    }
+
+    /// The default rule deletes the file.
+    func saveRareShareRule(_ rule: ShareOfTotal.RareRule, guildID: String) throws {
+        try saveID(rule == ShareOfTotal.RareRule() ? nil : "\(rule.mode.rawValue) \(rule.minimum)", at: rareSharesURL(guildID: guildID))
+    }
+
     /// A single ID saved in its own text file. Nil when the file is missing or blank.
     private func readID(at file: URL) -> String? {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }

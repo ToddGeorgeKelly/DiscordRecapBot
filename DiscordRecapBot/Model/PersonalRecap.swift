@@ -26,6 +26,8 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
         var entrants: Int
         /// The person's value with its unit, e.g. "18,402" or "96 days".
         var value: String
+        /// Their slice of the server-wide total, e.g. "17% of all messages", on boards that have one.
+        var share: ShareOfTotal.Share? = nil
         var id: String { boardID }
     }
 
@@ -76,9 +78,9 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
     ]
 
     /// The person's best ranks, best first. `awards` supply each board's emoji (and a custom award's name);
-    /// boards in `hiddenBoardIDs` are skipped.
+    /// boards in `hiddenBoardIDs` are skipped. `shares` give each rank its share of the server-wide total.
     static func bestRanks(for userID: String, boards: [Leaderboard], awards: [Award], hiddenBoardIDs: Set<String> = [],
-                          limit: Int = rankLimit) -> [Rank] {
+                          shares: ShareOfTotal = ShareOfTotal(), limit: Int = rankLimit) -> [Rank] {
         let ranks = boards.enumerated().compactMap { index, board -> (rank: Rank, order: Int)? in
             guard !skippedCategories.contains(board.category), !skippedBoardIDs.contains(board.id),
                   !hiddenBoardIDs.contains(board.id),
@@ -89,7 +91,8 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
                             title: award.map { $0.isCustom ? $0.name : board.title } ?? board.title,
                             rank: 1 + board.entries.count { $0.value > mine.value },
                             entrants: board.entries.count { $0.value > 0 },
-                            value: valueText(mine, boardID: board.id))
+                            value: valueText(mine, boardID: board.id),
+                            share: shares.share(value: mine.value, boardID: board.id))
             return (rank, index)
         }
         return ranks
@@ -205,14 +208,16 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
 
 nonisolated extension ServerResults {
     /// This person's recap, or nil for a bot, someone hidden from the results, or someone with nothing to show.
-    func recap(for userID: String) -> PersonalRecap? {
+    /// `rareShares` is when the rare awards' ranks show their share of the total.
+    func recap(for userID: String, rareShares: ShareOfTotal.RareRule = ShareOfTotal.RareRule()) -> PersonalRecap? {
         guard let user = archive.users[userID], !user.isBot, !hidden.contains(userID) else { return nil }
         let awards = shownAwards(self.awards)
         var recap = PersonalRecap(userID: userID, name: user.displayName, serverName: archive.guildName)
         recap.awards = PersonalRecap.awardsWon(by: userID, awards: awards, boards: boards,
                                                names: archive.users.mapValues(\.displayName))
         recap.ranks = PersonalRecap.bestRanks(for: userID, boards: boards, awards: self.awards,
-                                              hiddenBoardIDs: PersonalRecap.hiddenBoardIDs(awards: self.awards, settings: awardSettings))
+                                              hiddenBoardIDs: PersonalRecap.hiddenBoardIDs(awards: self.awards, settings: awardSettings),
+                                              shares: shares(rareRule: rareShares))
         if let liked = PersonalRecap.likedMessage(by: userID, in: mostLiked, hidden: hidden) {
             recap.likedMessage = liked
             recap.likeCountLabel = mostLiked.rule.countLabel(liked.likes)

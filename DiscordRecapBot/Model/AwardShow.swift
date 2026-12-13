@@ -184,6 +184,8 @@ nonisolated struct AwardShow: Sendable {
     private let mentioners: Mentioners
     /// Liked messages under the host's rule, for Certified Banger's quotes.
     private let mostLiked: MostLiked
+    /// Server-wide totals for each row's "17% of all messages". The host can change the rare-award rule mid-show.
+    var shares: ShareOfTotal
     private let candidates: [Candidate]
     private let hostID: String
     private let botIDs: Set<String>
@@ -203,8 +205,9 @@ nonisolated struct AwardShow: Sendable {
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
          awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil,
          serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(), mentioners: Mentioners = Mentioners(),
-         mostLiked: MostLiked = MostLiked()) {
+         mostLiked: MostLiked = MostLiked(), shares: ShareOfTotal = ShareOfTotal()) {
         self.boards = boards + afterHoursBoards
+        self.shares = shares
         self.gifs = gifs
         self.mentioners = mentioners
         self.mostLiked = mostLiked
@@ -431,6 +434,15 @@ nonisolated struct AwardShow: Sendable {
     /// A like count in the host's unit, e.g. "312 reactions".
     func likeCountLabel(_ count: Int) -> String {
         mostLiked.rule.countLabel(count)
+    }
+
+    // MARK: Share of total
+
+    /// A person row's share of the award's server-wide total, e.g. "17% of all messages". Nil for a Server Mosts
+    /// tile, a pair, or an award that isn't a slice of a total.
+    func share(for entry: Leaderboard.Entry, on tile: Tile) -> ShareOfTotal.Share? {
+        guard !tile.isMosts, entry.people == [entry.id] else { return nil }
+        return shares.share(value: entry.value, boardID: tile.award.boardID)
     }
 
     // MARK: GIFs

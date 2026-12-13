@@ -101,6 +101,7 @@ struct ContentView: View {
             let release = model.recapRelease(guildID: guildID)
             let responder = model.recapResponders[guildID]
             RecapsView(results: results, profileProgress: model.downloads.progress(of: .profiles, guildID: guildID),
+                       rareShares: model.rareShareRule(guildID: guildID),
                        release: RecapReleasePanel(
                 channels: results.archive.channels, release: release,
                 channelName: release.channelID.map { model.channelName($0, guildID: guildID) } ?? "",

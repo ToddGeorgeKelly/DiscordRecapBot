@@ -40,6 +40,15 @@ struct SlidePostingTests {
         #expect(store.savedServers().map(\.guildID) == ["g1"])
     }
 
+    @Test func postingAnimatedImagesIsSavedPerServerAndDefaultsToOff() throws {
+        #expect(!store.postsAnimatedImages(guildID: "g1"))
+        try store.savePostsAnimatedImages(true, guildID: "g1")
+        #expect(store.postsAnimatedImages(guildID: "g1"))
+        #expect(!store.postsAnimatedImages(guildID: "g2"))
+        try store.savePostsAnimatedImages(false, guildID: "g1")
+        #expect(!store.postsAnimatedImages(guildID: "g1"))
+    }
+
     // MARK: Which slides
 
     @Test func openingAnAwardPostsItsAnnouncementAndRevealingPostsTheWinner() {

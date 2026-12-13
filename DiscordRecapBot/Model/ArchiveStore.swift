@@ -285,6 +285,20 @@ nonisolated struct ArchiveStore: Sendable {
         try saveID(policy == .ask ? nil : policy.rawValue, at: postingPolicyURL(guildID: guildID))
     }
 
+    private func postAnimatedURL(guildID: String) -> URL {
+        directory.appending(path: "\(guildID)-post-animated.txt")
+    }
+
+    /// Whether slides and `!recap` replies that move are posted as animated GIFs. Off unless the host turned it on.
+    func postsAnimatedImages(guildID: String) -> Bool {
+        readID(at: postAnimatedURL(guildID: guildID)) == "on"
+    }
+
+    /// Off, the default, deletes the file.
+    func savePostsAnimatedImages(_ on: Bool, guildID: String) throws {
+        try saveID(on ? "on" : nil, at: postAnimatedURL(guildID: guildID))
+    }
+
     private func maxAwardsURL(guildID: String) -> URL {
         directory.appending(path: "\(guildID)-max-awards.txt")
     }

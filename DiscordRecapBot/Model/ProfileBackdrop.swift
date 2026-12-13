@@ -41,16 +41,17 @@ nonisolated struct ProfileBackdrop: Hashable, Sendable {
     /// Drawn once as a posted image, which never shows loading.
     let isSnapshot: Bool
 
-    /// `animates` is the `animatesProfileArt` flag; posted images (`isSnapshot`) and Reduce Motion stay still.
+    /// `animates` is the `animatesProfileArt` flag; posted images (`isSnapshot`) and Reduce Motion stay still, except
+    /// a posted animated image (`postsMotion`), which moves as the stage does whatever the host's Reduce Motion.
     init(art: ProfileArt?, animates: Bool = false, isSnapshot: Bool = false, reduceMotion: Bool = false,
-         isProfilePending: Bool = false) {
+         isProfilePending: Bool = false, postsMotion: Bool = false) {
         self.isProfilePending = isProfilePending && !isSnapshot
         self.isSnapshot = isSnapshot
         let fill = art?.accentRGB.map { RGB(red: $0.red, green: $0.green, blue: $0.blue) } ?? .black
         self.fill = fill
         fade = Self.readable(fill)
         still = art?.banner()
-        let mayMove = animates && !isSnapshot && !reduceMotion && art?.hasAnimatedBanner == true
+        let mayMove = animates && (isSnapshot ? postsMotion : !reduceMotion) && art?.hasAnimatedBanner == true
         moving = mayMove ? art?.banner(animated: true) : nil
     }
 

@@ -184,6 +184,21 @@ struct DiscordClientTests {
         #expect(parts[1].body == png)
     }
 
+    @Test func postsAnAnimatedGIFAsAGIF() async throws {
+        let transport = FakeTransport { _, _ in .init(body: messageJSON(id: "99", channel: "c7")) }
+        let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)
+        let gif = Data("GIF89a".utf8) + Data([0, 1, 2])
+
+        try await client.postImage(channelID: "c7", png: gif, filename: "yapper-winner.png", content: "")
+
+        let parts = try parts(of: try #require(transport.requests.first))
+        let payload = try #require(try JSONSerialization.jsonObject(with: parts[0].body) as? [String: Any])
+        #expect((payload["attachments"] as? [[String: Any]])?.first?["filename"] as? String == "yapper-winner.gif")
+        #expect(parts[1].headers.contains("Content-Disposition: form-data; name=\"files[0]\"; filename=\"yapper-winner.gif\""))
+        #expect(parts[1].headers.contains("Content-Type: image/gif"))
+        #expect(parts[1].body == gif)
+    }
+
     @Test func postsAnImageAsAReplyThatPingsOnlyTheAsker() async throws {
         let transport = FakeTransport { _, _ in .init(body: messageJSON(id: "99", channel: "c7")) }
         let client = DiscordClient(token: "abc", transport: transport, sleep: SleepRecorder().sleep)

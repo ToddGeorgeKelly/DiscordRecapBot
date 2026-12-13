@@ -71,6 +71,11 @@ struct ProfileBackdropTests {
         #expect(ProfileBackdrop(art: animated, animates: true, isSnapshot: true).moving == nil, "posted images are still")
         #expect(ProfileBackdrop(art: animated, animates: true, reduceMotion: true).moving == nil)
         #expect(ProfileBackdrop(art: art(banner: "plain"), animates: true).moving == nil)
+        #expect(ProfileBackdrop(art: animated, animates: true, isSnapshot: true, postsMotion: true).moving != nil,
+                "a posted animated image moves as the stage does")
+        #expect(ProfileBackdrop(art: animated, animates: true, isSnapshot: true, reduceMotion: true, postsMotion: true).moving != nil,
+                "the host's Reduce Motion is about their screen, not the posted file")
+        #expect(ProfileBackdrop(art: animated, animates: false, isSnapshot: true, postsMotion: true).moving == nil)
     }
 
     // MARK: Downloads

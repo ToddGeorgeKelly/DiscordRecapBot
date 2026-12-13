@@ -194,9 +194,12 @@ nonisolated final class DiscordClient: Sendable {
     }
 
     /// Posts a PNG to a channel as an attachment, with `content` as the message text. Returns the new message's ID.
-    /// With `replyTo`, it's a reply to that message, which pings only its author.
+    /// With `replyTo`, it's a reply to that message, which pings only its author. An animated GIF in place of the PNG
+    /// goes as a GIF, its file name ending in ".gif".
     @discardableResult
     func postImage(channelID: String, png: Data, filename: String, content: String, replyTo: String? = nil) async throws -> String {
+        let isGIF = AnimatedGIF.isGIF(png)
+        let filename = isGIF ? URL(filePath: filename).deletingPathExtension().lastPathComponent + ".gif" : filename
         let path = "channels/\(channelID)/messages"
         var payload = Self.messagePayload(content: content, replyTo: replyTo)
         payload["attachments"] = [["id": 0, "filename": filename]]
@@ -211,7 +214,7 @@ nonisolated final class DiscordClient: Sendable {
         line("")
         line("--\(boundary)")
         line("Content-Disposition: form-data; name=\"files[0]\"; filename=\"\(filename)\"")
-        line("Content-Type: image/png")
+        line("Content-Type: \(isGIF ? "image/gif" : "image/png")")
         line("")
         body.append(png)
         line("")

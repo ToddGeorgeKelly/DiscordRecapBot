@@ -199,6 +199,40 @@ struct AwardExamplesTests {
         #expect(found.matches(boardID: "nice", for: person("alice")).first?.text == "lol 69 nice")
     }
 
+    // MARK: On the show and in the results
+
+    func show(_ messages: [ArchivedMessage], scoring: ScoringSettings = ScoringSettings()) -> AwardShow {
+        let server = archive(messages)
+        return AwardShow(boards: RecapStats.leaderboards(for: server, timeZone: utc), afterHoursBoards: [], users: server.users,
+                         hidden: [], hostID: "", scoring: scoring, examples: examples(messages))
+    }
+
+    @Test func theRevealQuotesTheWinnersExample() throws {
+        let show = show([message("1", by: "alice", pangram), message("2", by: "bob", "hello")])
+        let tile = try #require(show.tile("pangram"))
+        let winner = try #require(tile.winners.first)
+        #expect(show.example(for: winner, on: tile)?.messageID == "1")
+        let yapper = try #require(show.tile("yapper"))
+        #expect(show.example(for: try #require(yapper.winners.first), on: yapper) == nil)
+    }
+
+    @Test func messageAwardsStillQuoteInBothMode() throws {
+        let show = show([message("1", by: "alice", pangram)], scoring: ScoringSettings(mode: .both, minMessages: 1))
+        let tile = try #require(show.tile("pangram"))
+        #expect(show.example(for: try #require(tile.mainWinners.first), on: tile)?.messageID == "1")
+    }
+
+    @Test func resultsKeepExamplesAndSkipTheServersNSFWChannelsForQuotes() throws {
+        var server = archive([message("1", by: "alice", "spicy " + pangram, channel: "spicy", likes: 5),
+                              message("2", by: "alice", pangram)])
+        server.channels[1].isNSFW = true
+        var results = ServerResults(archive: server, omitted: [], nsfwOverride: nil)
+        #expect(results.examples.quote(boardID: "pangrams", for: person("alice"))?.messageID == "2")
+        results.setNSFWChannels([])
+        #expect(results.examples.quote(boardID: "pangrams", for: person("alice"))?.messageID == "1")
+        #expect(results.examples.matches(boardID: "pangrams", for: person("alice")).count == 2)
+    }
+
     // MARK: Truncating
 
     @Test func shortTextIsLeftAlone() {

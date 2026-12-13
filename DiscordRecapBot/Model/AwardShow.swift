@@ -287,6 +287,8 @@ nonisolated struct AwardShow: Sendable {
     private let mentioners: Mentioners
     /// Liked messages under the host's rule, for Certified Banger's quotes.
     private let mostLiked: MostLiked
+    /// The matching messages behind the message awards, to quote one under the winner.
+    private let examples: AwardExamples
     /// Server-wide totals for each row's "17% of all messages". The host can change the rare-award rule mid-show.
     var shares: ShareOfTotal
     private let candidates: [Candidate]
@@ -308,7 +310,8 @@ nonisolated struct AwardShow: Sendable {
     init(boards: [Leaderboard], afterHoursBoards: [Leaderboard], users: [String: ArchivedUser], hidden: Set<String>, hostID: String,
          awardSettings: AwardSettings = AwardSettings(), awards: [Award] = Award.all + Award.afterHours, maxAwardsPerPerson: Int? = nil,
          serverMosts: [Leaderboard] = [], gifs: ShowGIFs = ShowGIFs(), mentioners: Mentioners = Mentioners(),
-         mostLiked: MostLiked = MostLiked(), shares: ShareOfTotal = ShareOfTotal(), scoring: ScoringSettings = ScoringSettings()) {
+         mostLiked: MostLiked = MostLiked(), shares: ShareOfTotal = ShareOfTotal(), scoring: ScoringSettings = ScoringSettings(),
+         examples: AwardExamples = AwardExamples()) {
         self.boards = boards + afterHoursBoards
         self.scoring = scoring
         rateBoards = scoring.rateBoards(for: awards, boards: boards)
@@ -316,6 +319,7 @@ nonisolated struct AwardShow: Sendable {
         self.gifs = gifs
         self.mentioners = mentioners
         self.mostLiked = mostLiked
+        self.examples = examples
         mostsBoards = serverMosts.filter { !$0.entries.isEmpty }
         self.awardSettings = awardSettings
         self.maxAwardsPerPerson = maxAwardsPerPerson
@@ -579,6 +583,15 @@ nonisolated struct AwardShow: Sendable {
     /// A like count in the host's unit, e.g. "312 reactions".
     func likeCountLabel(_ count: Int) -> String {
         mostLiked.rule.countLabel(count)
+    }
+
+    // MARK: Message awards
+
+    /// One of the row's matching messages to quote under them on a message award (Accidental Pangram, Nice., Jinx!…).
+    /// Nil on other tiles, or when none of their matches can be quoted.
+    func example(for entry: Leaderboard.Entry, on tile: Tile) -> AwardExamples.Example? {
+        guard !tile.isMosts else { return nil }
+        return examples.quote(boardID: tile.award.boardID, for: entry)
     }
 
     // MARK: Share of total

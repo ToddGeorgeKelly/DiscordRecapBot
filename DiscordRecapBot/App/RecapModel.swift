@@ -10,6 +10,8 @@ nonisolated struct ServerResults: Sendable {
     private let allHaikus: [Haiku.Found]
     /// Who pinged whom, for Most Wanted's "pinged most by".
     let mentioners: Mentioners
+    /// The matching messages behind the message awards (pangrams, Nice., jinxes…). Quotes skip `nsfwChannelIDs`.
+    private(set) var examples: AwardExamples
     private var allAfterHoursBoards: [Leaderboard] = []
     /// The host's own picks.
     private(set) var omitted: Set<String> = []
@@ -63,6 +65,7 @@ nonisolated struct ServerResults: Sendable {
         allBoards = RecapStats.leaderboards(for: archive, timeZone: .current)
         allHaikus = RecapStats.haikus(for: archive)
         mentioners = Mentioners(archive: archive)
+        examples = AwardExamples(archive: archive, timeZone: .current)
         self.omitted = omitted
         self.omitsFormerMembers = omitsFormerMembers
         self.awardSettings = awardSettings
@@ -127,7 +130,7 @@ nonisolated struct ServerResults: Sendable {
         var show = AwardShow(boards: boards, afterHoursBoards: afterHoursBoards, users: archive.users, hidden: hidden, hostID: hostID,
                              awardSettings: awardSettings, awards: awards + afterHoursAwards, maxAwardsPerPerson: maxAwardsPerPerson,
                              serverMosts: serverMosts.stats, gifs: serverMosts.gifs, mentioners: mentioners,
-                             mostLiked: mostLiked, shares: shares(rareRule: rareShares), scoring: scoring)
+                             mostLiked: mostLiked, shares: shares(rareRule: rareShares), scoring: scoring, examples: examples)
         show.includesAfterHours = !nsfwChannelIDs.isEmpty
         return show
     }
@@ -156,6 +159,7 @@ nonisolated struct ServerResults: Sendable {
     /// Recomputes the After Hours boards from these channels (nil goes back to Discord's flags).
     mutating func setNSFWChannels(_ override: Set<String>?) {
         nsfwOverride = override
+        examples.nsfwChannels = nsfwChannelIDs
         recountLikes()
         recapFavorites = PersonalRecap.favorites(in: archive, excludingChannels: nsfwChannelIDs)
         allAfterHoursBoards = RecapStats.afterHoursBoards(for: archive, nsfwChannels: nsfwChannelIDs, timeZone: .current)

@@ -26,6 +26,8 @@ struct RecapsView: View {
             }
             Divider()
             memberList(members)
+                // Animated banners and frames move here too, so the host sees them as on the stage.
+                .environment(\.animatesProfileArt, true)
         }
         .navigationTitle("Recaps (\(members.count))")
         .onAppear {
@@ -80,13 +82,16 @@ struct RecapsView: View {
 struct RecapMemberRow: View {
     let user: ArchivedUser
     @Environment(\.stageAvatars) private var avatars
+    @Environment(\.animatesProfileArt) private var animates
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let bannerHeight: CGFloat = 46
     static let avatarSize: CGFloat = 34
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ProfileBannerView(backdrop: ProfileBackdrop(art: avatars.art(userID: user.id),
+            ProfileBannerView(backdrop: ProfileBackdrop(art: avatars.art(userID: user.id), animates: animates,
+                                                        reduceMotion: reduceMotion,
                                                         isProfilePending: avatars.isProfilePending(userID: user.id)))
                 .frame(height: Self.bannerHeight)
                 .clipShape(.rect(cornerRadius: 6))

@@ -50,6 +50,8 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
     struct Favorites: Hashable, Sendable {
         /// The emoji as people see it: "😭", or ":pog:" for a custom emoji.
         var emoji: String?
+        /// The server emoji behind `emoji` when it's a custom one like ":wellyes:", so its image can be drawn. Nil for Unicode.
+        var customEmoji: CustomEmoji?
         /// Messages it was typed in plus reactions they added with it.
         var emojiCount = 0
         var gif: GIFRef?
@@ -249,22 +251,22 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
     /// gets their most reacted one instead (see `Favorites.gifReactions`).
     static func favorites(in archive: ServerArchive, excludingChannels excluded: Set<String>) -> [String: Favorites] {
         func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
-        var emoji: [String: [String: (label: String, count: Int)]] = [:]
+        var emoji: [String: [String: (label: String, id: String, count: Int)]] = [:]
         var gifs: [String: [String: (gif: ServerMosts.FoundGIF, count: Int, first: Date, last: Date, reactions: Int,
                                      sources: [GIFSource])]] = [:]
 
         for message in archive.messages where !excluded.contains(message.channelID) {
             for reaction in message.reactions {
                 guard let reactors = reaction.userIDs else { continue }
-                let (key, _, label) = ServerMosts.emojiKey(forReaction: reaction)
+                let (key, id, label) = ServerMosts.emojiKey(forReaction: reaction)
                 for reactor in Set(reactors) where isHuman(reactor) {
-                    emoji[reactor, default: [:]][key, default: (label, 0)].count += 1
+                    emoji[reactor, default: [:]][key, default: (label, id, 0)].count += 1
                 }
             }
             let author = message.authorID
             guard isHuman(author) else { continue }
-            for (key, _, label) in ServerMosts.typedEmoji(in: message.content) {
-                emoji[author, default: [:]][key, default: (label, 0)].count += 1
+            for (key, id, label) in ServerMosts.typedEmoji(in: message.content) {
+                emoji[author, default: [:]][key, default: (label, id, 0)].count += 1
             }
             for gif in ServerMosts.gifs(in: message) {
                 var tally = gifs[author, default: [:]][gif.key] ?? (gif, 0, message.timestamp, message.timestamp, 0, [])
@@ -284,6 +286,7 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
             guard let best = counts.min(by: { ($1.value.count, $0.key) < ($0.value.count, $1.key) }) else { continue }
             favorites[person, default: Favorites()].emoji = best.value.label
             favorites[person, default: Favorites()].emojiCount = best.value.count
+            favorites[person, default: Favorites()].customEmoji = CustomEmoji(entryID: best.value.id)
         }
         for (person, counts) in gifs {
             let ranked = counts.sorted { ($1.value.count, $0.value.first, $0.key) < ($0.value.count, $1.value.first, $1.key) }

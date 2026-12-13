@@ -142,6 +142,29 @@ struct PersonalRecapTests {
         #expect(favorites["robo"] == nil)
     }
 
+    @Test func aCustomTopEmojiKeepsItsIDForTheImage() throws {
+        let favorites = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", "<:wellyes:123456> ok"),
+            message("2", by: "bob", "hi", reactions: [ArchivedReaction(emoji: ":wellyes:", emojiKey: "wellyes:123456", count: 1,
+                                                                      userIDs: ["alice"])]),
+            message("3", by: "bob", "<a:party:777> 😭"),
+            message("4", by: "bob", "<a:party:777>"),
+        ]), excludingChannels: [])
+        let alice = try #require(favorites["alice"])
+        #expect(alice.emoji == ":wellyes:")
+        #expect(alice.emojiCount == 2)
+        #expect(alice.customEmoji == CustomEmoji(entryID: "wellyes:123456"))
+        let image = try #require(alice.customEmoji?.cdnImage)
+        #expect(image.url.absoluteString == "https://cdn.discordapp.com/emojis/123456.png?size=128")
+        #expect(image.fileName == "emoji-123456.png")
+        #expect(favorites["bob"]?.customEmoji?.id == "777")
+    }
+
+    @Test func aUnicodeTopEmojiHasNoCustomImage() {
+        let favorites = PersonalRecap.favorites(in: archive([message("1", by: "alice", "😭")]), excludingChannels: [])
+        #expect(favorites["alice"]?.customEmoji == nil)
+    }
+
     @Test func topGIFIsTheirMostPostedOutsideNSFWChannels() {
         let cat = "https://tenor.com/view/cat-dance-gif-111"
         let dog = "https://tenor.com/view/dog-spin-gif-222"

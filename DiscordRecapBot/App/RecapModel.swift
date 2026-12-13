@@ -991,11 +991,12 @@ final class RecapModel {
         responder.start()
     }
 
-    /// Draws a recap slide, fetching the person's avatar, banner, frame, and favorite GIF first so they're in the picture.
+    /// Draws a recap slide, fetching the person's avatar, banner, frame, favorite server emoji, and favorite GIF first so they're in the picture.
     private func recapPNG(_ recap: PersonalRecap, guildID: String) async -> Data? {
         let avatars = avatars(guildID: guildID)
         if let user = avatars.users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
         for image in avatars.art(userID: recap.userID)?.stillDownloads ?? [] { _ = await AvatarCache.standard.stillData(for: image) }
+        if let emoji = recap.favorites.customEmoji { _ = await AvatarCache.standard.imageData(for: emoji.cdnImage) }
         let gifs = gifCache()
         if let gif = recap.favorites.gif { await gifs.prefetch([gif]) }
         return await SlideRenderer.png(of: recap, avatars: avatars, gifs: gifs)

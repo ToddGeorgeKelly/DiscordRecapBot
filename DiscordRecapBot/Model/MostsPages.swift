@@ -137,6 +137,12 @@ nonisolated struct CustomEmoji: Hashable, Sendable {
         URL(string: "https://cdn.discordapp.com/emojis/\(id).png") ?? URL(filePath: "/")
     }
 
+    /// The emoji's still image, for `AvatarCache` to keep on disk so posted slides can draw it.
+    var cdnImage: CDNImage {
+        CDNImage(url: URL(string: "https://cdn.discordapp.com/emojis/\(id).png?size=128") ?? URL(filePath: "/"),
+                 fileName: "emoji-\(id).png", isAnimated: false)
+    }
+
     /// Nil for Unicode emoji.
     init?(entryID: String) {
         guard let separator = entryID.lastIndex(of: ":") else { return nil }

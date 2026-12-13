@@ -220,6 +220,38 @@ private struct RecapQuote: View {
     }
 }
 
+/// A favorite emoji: a server emoji's image from the avatar cache (read straight from disk in a snapshot), or Twemoji
+/// artwork. Shows the `:name:` text until a server emoji's image loads, and keeps it if there's no cache or the download fails.
+private struct RecapEmoji: View {
+    let label: String
+    let custom: CustomEmoji?
+    let size: CGFloat
+    @Environment(\.stageAvatars) private var avatars
+    @Environment(\.stageIsSnapshot) private var isSnapshot
+    @State private var loaded: NSImage?
+
+    var body: some View {
+        Group {
+            if let image = loaded ?? (isSnapshot ? custom.flatMap { avatars.cachedImage($0.cdnImage) } : nil) {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: size * 1.2, height: size * 1.2)
+                    .accessibilityLabel(label)
+            } else {
+                EmojiImage(label, size: size)
+            }
+        }
+        .task(id: custom) {
+            loaded = nil
+            guard !isSnapshot, let custom, let cache = avatars.cache,
+                  let data = await cache.imageData(for: custom.cdnImage) else { return }
+            loaded = NSImage(data: data)
+        }
+    }
+}
+
 /// Top emoji and top GIF, side by side. Draws nothing when there's neither.
 private struct RecapFavorites: View {
     let favorites: PersonalRecap.Favorites
@@ -230,7 +262,7 @@ private struct RecapFavorites: View {
             if let emoji = favorites.emoji {
                 VStack(spacing: 10) {
                     RecapSectionLabel("TOP EMOJI")
-                    EmojiImage(emoji, size: 100)
+                    RecapEmoji(label: emoji, custom: favorites.customEmoji, size: 100)
                         .lineLimit(1)
                         .minimumScaleFactor(0.4)
                         .frame(width: 200, height: 135)
@@ -243,12 +275,18 @@ private struct RecapFavorites: View {
                 VStack(spacing: 10) {
                     RecapSectionLabel("TOP GIF")
                     gifTile(gif)
-                    Text("\(gif.label) · \(favorites.gifDetail)")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 400)
+                    // Only the GIF's name is shortened to fit; "Crowd favorite · 7 reactions" always reads in full.
+                    HStack(spacing: 0) {
+                        Text(gif.label)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(" · \(favorites.gifDetail)")
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .font(.system(size: 22))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(maxWidth: 400)
                 }
             }
         }

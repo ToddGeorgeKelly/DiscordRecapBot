@@ -10,7 +10,7 @@ struct RecapSlideView: View {
     private static let leftLayouts: [(chips: Int, quoteLines: Int)] = [(6, 4), (6, 3), (4, 3), (4, 2), (2, 2), (2, 0)]
 
     let recap: PersonalRecap
-    /// Set on the Recaps page: a tied favorite GIF gets a "1 of 3 tied" badge and opens the host's picker when clicked.
+    /// Set on the Recaps page: a favorite GIF with others to pick from gets a badge and opens the host's picker when clicked.
     /// Posted slides leave it nil, so they never show the badge.
     var onPickGIF: (() -> Void)? = nil
     @Environment(\.stageAvatars) private var avatars
@@ -259,7 +259,7 @@ private struct RecapFavorites: View {
         let tile = StageGIF(ref: gif, width: 240, height: 135)
             .clipShape(.rect(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.yellow, lineWidth: 4) }
-        if let onPickGIF, let badge = favorites.gifTieBadge {
+        if let onPickGIF, let badge = favorites.gifPickBadge {
             Button(action: onPickGIF) {
                 tile.overlay(alignment: .bottom) {
                     Text(badge)
@@ -274,7 +274,7 @@ private struct RecapFavorites: View {
                 }
             }
             .buttonStyle(.plain)
-            .help("Tied for most posted. Click to pick which GIF is their favorite.")
+            .help("Click to pick which of their GIFs is their favorite.")
         } else {
             tile
         }

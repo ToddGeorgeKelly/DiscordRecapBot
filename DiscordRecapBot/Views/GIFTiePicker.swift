@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Recaps page's sheet for someone whose favorite GIF is a tie: only the tied GIFs, each playing with its post
-/// count. Clicking one makes it their favorite (on the page and in `!recap`) and closes the sheet.
+/// The Recaps page's sheet for picking someone's favorite GIF: every GIF they posted, most posted first, then most
+/// reactions, each playing with its count. Clicking one makes it their favorite (on the page and in `!recap`) and closes the sheet.
 struct GIFTiePicker: View {
     let name: String
     let favorites: PersonalRecap.Favorites
@@ -14,20 +14,20 @@ struct GIFTiePicker: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(twemoji: "\(name)’s favorite GIF").font(.title2.bold())
-                Text("These \(favorites.tiedGIFs.count) GIFs are tied at \(times(favorites.gifCount)) each. Pick the one their recap shows.")
+                Text(subtitle)
                     .foregroundStyle(.secondary)
             }
-            // Someone who posted dozens of GIFs once each ties on all of them, so the grid scrolls (and loads lazily).
+            // Someone can have dozens of GIFs, so the grid scrolls (and loads lazily).
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tile.width + 16), spacing: 16)], spacing: 16) {
-                    ForEach(favorites.tiedGIFs, id: \.key) { gif in
-                        option(gif)
+                    ForEach(favorites.gifChoices, id: \.ref.key) { choice in
+                        option(choice)
                     }
                 }
             }
-            .frame(minHeight: 230, idealHeight: favorites.tiedGIFs.count > 3 ? 520 : 230, maxHeight: 620)
+            .frame(minHeight: 230, idealHeight: favorites.gifChoices.count > 3 ? 520 : 230, maxHeight: 620)
             HStack {
-                Text("Until you pick, the one they posted first is shown.")
+                Text("Until you pick, their most posted GIF is shown (most reacted if none repeat).")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -39,7 +39,15 @@ struct GIFTiePicker: View {
         .frame(minWidth: 560)
     }
 
-    private func option(_ gif: GIFRef) -> some View {
+    private var subtitle: String {
+        if favorites.hasGIFTie {
+            return "\(favorites.tiedGIFs.count) GIFs are tied at \(times(favorites.gifCount)) each (listed first). Pick the one their recap shows."
+        }
+        return "Pick the one their recap shows. Most posted first, then most reactions."
+    }
+
+    private func option(_ choice: PersonalRecap.GIFChoice) -> some View {
+        let gif = choice.ref
         let isCurrent = gif.key == favorites.gif?.key
         return Button {
             onPick(gif.key)
@@ -57,7 +65,7 @@ struct GIFTiePicker: View {
                         .fontWeight(.medium)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(isCurrent ? "\(times(favorites.gifCount)) · showing now" : times(favorites.gifCount))
+                    Text(isCurrent ? "\(choice.detail) · showing now" : choice.detail)
                         .font(.caption)
                         .foregroundStyle(isCurrent ? .primary : .secondary)
                 }
@@ -69,7 +77,7 @@ struct GIFTiePicker: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(gif.label), posted \(times(favorites.gifCount))\(isCurrent ? ", showing now" : "")")
+        .accessibilityLabel("\(gif.label), posted \(choice.detail)\(isCurrent ? ", showing now" : "")")
     }
 
     private func times(_ count: Int) -> String {
@@ -84,10 +92,15 @@ struct GIFTiePicker: View {
 }
 
 extension RecapPreviewData {
-    /// A favorite GIF three ways tied at 12 posts, the second one picked.
+    /// A favorite GIF three ways tied at 12 posts, the second one picked, plus their other GIFs to pick from.
     static var tiedFavorites: PersonalRecap.Favorites {
-        let tied = Array(StagePreviewData.previewGIFs.prefix(3))
-        return PersonalRecap.Favorites(emoji: "😭", emojiCount: 40, gif: tied[1], gifCount: 12, tiedGIFs: tied)
+        let gifs = StagePreviewData.previewGIFs
+        let tied = Array(gifs.prefix(3))
+        let choices = gifs.enumerated().map { index, gif in
+            PersonalRecap.GIFChoice(ref: gif, count: index < 3 ? 12 : max(1, 6 - index), reactions: index * 3 % 7)
+        }
+        return PersonalRecap.Favorites(emoji: "😭", emojiCount: 40, gif: tied[1], gifCount: 12, tiedGIFs: tied,
+                                       gifChoices: choices)
     }
 }
 

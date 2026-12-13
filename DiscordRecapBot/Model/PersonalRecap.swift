@@ -69,22 +69,48 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
             return "\(gifCount.formatted()) \(gifCount == 1 ? "time" : "times")"
         }
 
+        /// Every GIF they posted, for the host to pick from: most posted first, then most reactions, then most recent.
+        /// Empty when they posted only one GIF.
+        var gifChoices: [GIFChoice] = []
+
         /// Whether the host can pick between several equally posted GIFs.
         var hasGIFTie: Bool { tiedGIFs.count > 1 }
 
-        /// The Recaps page's hint on a tied GIF, e.g. "1 of 3 tied · click to pick". Nil without a tie.
-        var gifTieBadge: String? {
-            guard hasGIFTie, let index = tiedGIFs.firstIndex(where: { $0.key == gif?.key }) else { return nil }
-            return "\(index + 1) of \(tiedGIFs.count) tied · click to pick"
+        /// Whether the host can swap their favorite GIF for another one they posted.
+        var canPickGIF: Bool { gifChoices.count > 1 }
+
+        /// The Recaps page's hint on a pickable GIF: "1 of 3 tied · click to pick" for a tie, else "click to change".
+        /// Nil when there's nothing else to pick.
+        var gifPickBadge: String? {
+            if hasGIFTie, let index = tiedGIFs.firstIndex(where: { $0.key == gif?.key }) {
+                return "\(index + 1) of \(tiedGIFs.count) tied · click to pick"
+            }
+            return canPickGIF ? "click to change" : nil
         }
 
-        /// These favorites with the host's pick as the GIF, when it's one of the tied GIFs. Otherwise (no pick, no tie,
-        /// or a pick that's stopped being tied) they're unchanged, so the first posted stays the favorite.
+        /// These favorites with the host's pick as the GIF, when it's one they posted. Otherwise (no pick, the one
+        /// already shown, or a GIF they no longer have) they're unchanged.
         func pickingGIF(_ key: String?) -> Favorites {
-            guard let key, let picked = tiedGIFs.first(where: { $0.key == key }) else { return self }
+            guard let key, key != gif?.key, let picked = gifChoices.first(where: { $0.ref.key == key }) else { return self }
             var favorites = self
-            favorites.gif = picked
+            favorites.gif = picked.ref
+            favorites.gifCount = picked.count
+            favorites.gifReactions = nil
             return favorites
+        }
+    }
+
+    /// One GIF someone posted, with how often and the reactions on those posts.
+    struct GIFChoice: Hashable, Sendable {
+        var ref: GIFRef
+        var count: Int
+        var reactions: Int
+
+        /// "2 times · 1 reaction", or just "1 time" without reactions.
+        var detail: String {
+            let times = "\(count.formatted()) \(count == 1 ? "time" : "times")"
+            guard reactions > 0 else { return times }
+            return "\(times) · \(reactions.formatted()) \(reactions == 1 ? "reaction" : "reactions")"
         }
     }
 
@@ -275,6 +301,11 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
             }) {
                 favorites[person, default: Favorites()].gif = ref(crowd.key, crowd.value)
                 favorites[person, default: Favorites()].gifReactions = crowd.value.reactions > 0 ? crowd.value.reactions : nil
+            }
+            if counts.count > 1 {
+                favorites[person, default: Favorites()].gifChoices = counts.sorted {
+                    ($1.value.count, $1.value.reactions, $1.value.last, $0.key) < ($0.value.count, $0.value.reactions, $0.value.last, $1.key)
+                }.map { GIFChoice(ref: ref($0.key, $0.value), count: $0.value.count, reactions: $0.value.reactions) }
             }
             // GIFs posted once each aren't a real tie, so there's nothing to pick.
             favorites[person, default: Favorites()].tiedGIFs = tied.count > 1 && top >= 2 ? tied : []

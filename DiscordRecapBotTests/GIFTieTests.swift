@@ -69,18 +69,69 @@ struct GIFTieTests {
         let alice = favorites["alice"]!
         #expect(alice.tiedGIFs.isEmpty)
         #expect(!alice.hasGIFTie)
-        #expect(alice.gifTieBadge == nil)
+        #expect(alice.gifPickBadge == "click to change")
         // Nobody reacted, so the most recent one is the favorite.
         #expect(alice.gif?.key == "tenor:333")
         #expect(alice.gifCount == 1)
         #expect(alice.gifDetail == "1 time")
     }
 
-    @Test func aSavedPickForAOnePostTieIsIgnored() throws {
+    @Test func aSavedPickOfAOnePostGIFIsUsed() throws {
         let results = ServerResults(archive: archive([
             message("1", by: "alice", dog), message("2", by: "alice", cat),
         ]), omitted: [], nsfwOverride: nil, gifPicks: ["alice": "tenor:222"])
-        #expect(try #require(results.recap(for: "alice")).favorites.gif?.key == "tenor:111")
+        let favorites = try #require(results.recap(for: "alice")).favorites
+        #expect(favorites.gif?.key == "tenor:222")
+        #expect(favorites.gifDetail == "1 time")
+    }
+
+    // MARK: Picking any of their GIFs
+
+    @Test func choicesAreSortedByPostsThenReactionsThenMostRecent() {
+        let alice = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", owl, reactions: 9),
+            message("2", by: "alice", dog), message("3", by: "alice", dog, reactions: 1),
+            message("4", by: "alice", cat, reactions: 2),
+            message("5", by: "alice", "https://tenor.com/view/fox-gif-444", reactions: 2),
+        ]), excludingChannels: [])["alice"]!
+        #expect(alice.gifChoices.map(\.ref.key) == ["tenor:222", "tenor:333", "tenor:444", "tenor:111"])
+        #expect(alice.gifChoices.map(\.count) == [2, 1, 1, 1])
+        #expect(alice.gifChoices.map(\.reactions) == [1, 9, 2, 2])
+        #expect(alice.gifChoices.first?.detail == "2 times · 1 reaction")
+        #expect(alice.gifChoices.last?.detail == "1 time · 2 reactions")
+    }
+
+    @Test func aChoiceWithNoReactionsSaysOnlyItsPosts() {
+        let alice = PersonalRecap.favorites(in: archive([message("1", by: "alice", dog), message("2", by: "alice", cat)]),
+                                            excludingChannels: [])["alice"]!
+        #expect(alice.gifChoices.map(\.detail) == ["1 time", "1 time"])
+    }
+
+    @Test func aSingleGIFHasNothingToPick() {
+        let alice = PersonalRecap.favorites(in: archive([message("1", by: "alice", dog), message("2", by: "alice", dog)]),
+                                            excludingChannels: [])["alice"]!
+        #expect(alice.gifChoices.isEmpty)
+        #expect(!alice.canPickGIF)
+        #expect(alice.gifPickBadge == nil)
+    }
+
+    @Test func withoutATieTheBadgeOffersAChange() {
+        let bob = PersonalRecap.favorites(in: archive(tiedMessages), excludingChannels: [])["bob"]!
+        #expect(bob.canPickGIF)
+        #expect(bob.gifPickBadge == "click to change")
+    }
+
+    @Test func pickingAnyOfTheirGIFsMakesItTheFavorite() {
+        let alice = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", dog, reactions: 2), message("2", by: "alice", cat, reactions: 5),
+        ]), excludingChannels: [])["alice"]!
+        let picked = alice.pickingGIF("tenor:222")
+        #expect(picked.gif?.key == "tenor:222")
+        #expect(picked.gifCount == 1)
+        #expect(picked.gifReactions == nil)
+        #expect(picked.gifDetail == "1 time")
+        // Picking the one already shown changes nothing, so it stays the crowd favorite.
+        #expect(alice.pickingGIF("tenor:111") == alice)
     }
 
     // MARK: Crowd favorite (no GIF posted twice)
@@ -143,9 +194,9 @@ struct GIFTieTests {
 
     @Test func theBadgeSaysWhichOfTheTiedIsShowing() {
         let alice = PersonalRecap.favorites(in: archive(tiedMessages), excludingChannels: [])["alice"]!
-        #expect(alice.gifTieBadge == "1 of 3 tied · click to pick")
-        #expect(alice.pickingGIF("tenor:111").gifTieBadge == "3 of 3 tied · click to pick")
-        #expect(PersonalRecap.favorites(in: archive(tiedMessages), excludingChannels: [])["bob"]?.gifTieBadge == nil)
+        #expect(alice.gifPickBadge == "1 of 3 tied · click to pick")
+        #expect(alice.pickingGIF("tenor:111").gifPickBadge == "3 of 3 tied · click to pick")
+        #expect(PersonalRecap.favorites(in: archive(tiedMessages), excludingChannels: [])["bob"]?.gifPickBadge == "click to change")
     }
 
     @Test func noPickOrAStalePickKeepsTheDefault() {
@@ -153,16 +204,16 @@ struct GIFTieTests {
         let alice = favorites["alice"]!
         #expect(alice.pickingGIF(nil) == alice)
         #expect(alice.pickingGIF("tenor:999") == alice)
-        // Bob's cat isn't tied with his dog, so picking the dog does nothing.
+        // Bob never posted the owl.
         let bob = favorites["bob"]!
-        #expect(bob.pickingGIF("tenor:222") == bob)
+        #expect(bob.pickingGIF("tenor:333") == bob)
     }
 
-    @Test func theRecapUsesTheSavedPickUntilItStopsBeingTied() throws {
+    @Test func theRecapUsesTheSavedPickWhileTheyStillHaveThatGIF() throws {
         var results = ServerResults(archive: archive(tiedMessages), omitted: [], nsfwOverride: nil,
                                     gifPicks: ["alice": "tenor:333", "bob": "tenor:222"])
         #expect(try #require(results.recap(for: "alice")).favorites.gif?.key == "tenor:333")
-        #expect(try #require(results.recap(for: "bob")).favorites.gif?.key == "tenor:111")
+        #expect(try #require(results.recap(for: "bob")).favorites.gif?.key == "tenor:222")
         results.setGIFPick("tenor:111", for: "alice")
         #expect(results.gifPicks["alice"] == "tenor:111")
         #expect(try #require(results.recap(for: "alice")).favorites.gif?.key == "tenor:111")

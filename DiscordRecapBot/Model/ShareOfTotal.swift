@@ -47,9 +47,12 @@ nonisolated struct ShareOfTotal: Hashable, Sendable {
         var phrase: String
 
         /// "17% of all messages", or "<1% of all messages" for a sliver.
-        var percentText: String {
+        var percentText: String { percentOnlyText + " " + phrase }
+
+        /// "17%", or "<1%" for a sliver, for a runner-up's short line.
+        var percentOnlyText: String {
             let percent = Int((value / total * 100).rounded())
-            return (percent == 0 ? "<1%" : "\(percent)%") + " " + phrase
+            return percent == 0 ? "<1%" : "\(percent)%"
         }
 
         /// "out of 12,519".

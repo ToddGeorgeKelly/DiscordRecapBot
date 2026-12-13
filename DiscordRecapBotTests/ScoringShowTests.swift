@@ -151,6 +151,57 @@ struct ScoringShowTests {
         #expect(perMessage.share(for: rateTile.rateWinners[0].entry, on: rateTile) == nil)
     }
 
+    // MARK: The reveal on stage
+
+    @Test func eachTileKnowsHowItsRevealIsLaidOut() throws {
+        #expect(try #require(show(.totals).tile("night_owl")).revealLayout == .counts)
+        #expect(try #require(show(.perMessage).tile("night_owl")).revealLayout == .rates)
+        #expect(try #require(show(.both).tile("night_owl")).revealLayout == .split)
+        #expect(try #require(show(.both, nightOwl: [("alice", 300), ("bob", 80)]).tile("night_owl")).revealLayout == .sweep)
+        #expect(try #require(show(.both, minMessages: 1000).tile("night_owl")).revealLayout == .counts)
+        #expect(try #require(show(.both).tile("yapper")).revealLayout == .counts)
+    }
+
+    @Test func theStageLabelsHowARateableAwardIsScored() throws {
+        func label(_ show: AwardShow, _ awardID: String = "night_owl") throws -> String? {
+            show.scoringLabel(for: try #require(show.tile(awardID)))
+        }
+        #expect(try label(show(.totals)) == nil)
+        #expect(try label(show(.perMessage)) == "Per message · 100+ messages")
+        #expect(try label(show(.perMessage, minMessages: 50)) == "Per message · 50+ messages")
+        #expect(try label(show(.both)) == "Two ways to win")
+        #expect(try label(show(.both, nightOwl: [("alice", 300), ("bob", 80)])) == "Two ways to win")
+        #expect(try label(show(.both, minMessages: 1000)) == nil, "only the count side is left")
+        #expect(try label(show(.both), "yapper") == nil)
+    }
+
+    @Test func theStageCalledItLineSaysWhoEachCallerPickedOnlyWithTwoWinners() throws {
+        func line(_ show: AwardShow, votes: [(String, String)]) throws -> String {
+            var show = show
+            show.open("night_owl")
+            for (voter, pick) in votes { show.receive(authorID: voter, content: pick, at: .now) }
+            show.reveal()
+            return try #require(show.tile("night_owl")).stageGuessersLine
+        }
+        #expect(try line(show(.both), votes: [("eve", "bob"), ("dana", "alice")]) == "✅ Dana (Alice), Eve (Bob)")
+        #expect(try line(show(.both, nightOwl: [("alice", 300), ("bob", 80)]), votes: [("eve", "alice")]) == "✅ Eve")
+        #expect(try line(show(.perMessage), votes: [("eve", "bob")]) == "✅ Eve")
+        #expect(try line(show(.both), votes: []) == "Nobody saw it coming")
+    }
+
+    @Test func runnersUpReadTheirRateShort() throws {
+        let percent = try #require(show(.perMessage).rateRunnersUp(for: "night_owl").first)
+        #expect(percent.runnerUpText == "20% · 100 of 500")
+        let replies = RateBoard.Row(id: "a", label: "A", people: ["a"], rate: 1.24, numerator: 124, denominator: 100,
+                                    display: .perMessage, unit: RateBoard.Unit(one: "reply", many: "replies"))
+        #expect(replies.runnerUpText == "1.2 per message")
+    }
+
+    @Test func aCountRunnerUpsShareReadsAsJustThePercent() {
+        #expect(ShareOfTotal.Share(value: 412, total: 3870, phrase: "of all messages").percentOnlyText == "11%")
+        #expect(ShareOfTotal.Share(value: 1, total: 3870, phrase: "of all messages").percentOnlyText == "<1%")
+    }
+
     // MARK: The cap in the show
 
     @Test func aSweepIsOneAwardTowardTheShowsCap() {

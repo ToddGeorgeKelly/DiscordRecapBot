@@ -56,6 +56,14 @@ nonisolated struct RateBoard: Hashable, Sendable {
             }
         }
 
+        /// A runner-up's line: "41% · 230 of 561", or "1.2 per message".
+        var runnerUpText: String {
+            switch display {
+            case .percentOfMessages: "\(valueText) · \(detailText)"
+            case .perMessage: "\(valueText) per message"
+            }
+        }
+
         /// The faint raw line: "412 of 777" or "1,088 replies on 777 messages".
         var detailText: String {
             switch display {

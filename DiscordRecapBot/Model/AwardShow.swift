@@ -121,6 +121,29 @@ nonisolated struct AwardShow: Sendable {
 
         /// "Bean (Mochi)" for each correct call, for the stage's "Called it" line.
         var callLabels: [String] { correctCalls.map { "\($0.guesser.name) (\($0.pick.name))" } }
+
+        /// The stage's "Called it" line: who each caller picked when there are two winners, names only otherwise.
+        var stageGuessersLine: String {
+            isSplit ? AwardShow.guessersLine(callLabels) : guessersLine
+        }
+
+        /// How the stage lays out the reveal.
+        enum RevealLayout: Hashable, Sendable {
+            /// The count winners, as always.
+            case counts
+            /// The per-message winners, with their rates.
+            case rates
+            /// Two winners side by side: most overall and per message.
+            case split
+            /// The same winners both ways, shown once with both stats.
+            case sweep
+        }
+
+        var revealLayout: RevealLayout {
+            if isSweep { return .sweep }
+            if isSplit { return .split }
+            return winners.isEmpty && !rateWinners.isEmpty ? .rates : .counts
+        }
     }
 
     /// A correct guess: who made it and the winner they picked.
@@ -454,6 +477,16 @@ nonisolated struct AwardShow: Sendable {
         let winnerIDs = Set((winners[key] ?? []).map(\.id))
         let out = leftOut[key] ?? []
         return Array(board.rows.filter { $0.rate > 0 && !winnerIDs.contains($0.id) && out.isDisjoint(with: $0.people) }.prefix(count))
+    }
+
+    /// The stage's pill under a rate-able award's name: "Two ways to win" with both winners, "Per message · 100+
+    /// messages" with only per-message ones. Nil for a tile shown as counts.
+    func scoringLabel(for tile: Tile) -> String? {
+        switch tile.revealLayout {
+        case .counts: nil
+        case .rates: "Per message · \(scoring.minMessages.formatted())+ messages"
+        case .split, .sweep: "Two ways to win"
+        }
     }
 
     /// A rate-able award's whole per-message board (everyone with the minimum messages), when it's scored per message.

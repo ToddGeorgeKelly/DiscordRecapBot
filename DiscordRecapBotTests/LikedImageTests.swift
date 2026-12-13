@@ -31,8 +31,27 @@ struct LikedImageTests {
             .mayHaveImage)
         #expect(!liked { $0.attachments = [ArchivedAttachment(filename: "clip.mp4", contentType: "video/mp4")]; $0.attachmentCount = 1 }
             .mayHaveImage)
-        #expect(!liked({ $0.embeds = [ArchivedEmbed(type: "link", url: "https://example.org")] }, text: "https://example.org")
-            .mayHaveImage)
+        #expect(!liked({ $0.embeds = [ArchivedEmbed(type: "link", url: "https://example.org")] }, text: "look https://example.org")
+            .mayHaveImage, "a link preview under someone's own words: their words are the joke")
+    }
+
+    @Test func aMessageThatIsOnlyALinkMayHaveItsPreviewsThumbnail() {
+        for type in ["link", "video", "rich", "article"] {
+            #expect(liked({ $0.embeds = [ArchivedEmbed(type: type, url: "https://youtu.be/x")] }, text: "https://youtu.be/x")
+                .mayHaveImage, "\(type)")
+        }
+        #expect(!liked({ _ in }, text: "https://youtu.be/x").mayHaveImage, "no preview at all")
+    }
+
+    @Test func onlyLinksAndSpaceCountAsLinkOnly() {
+        #expect(LikedMessage.isLinkOnly("https://youtu.be/dQw4w9WgXcQ"))
+        #expect(LikedMessage.isLinkOnly("  https://a.example/x?y=1\nhttp://b.example  "))
+        #expect(LikedMessage.isLinkOnly("<https://a.example/x>"), "a link with its preview hidden is still just a link")
+        #expect(!LikedMessage.isLinkOnly("lmao https://a.example"))
+        #expect(!LikedMessage.isLinkOnly("https://a.example 😂"))
+        #expect(!LikedMessage.isLinkOnly(""))
+        #expect(!LikedMessage.isLinkOnly("   "))
+        #expect(!LikedMessage.isLinkOnly("www.example.org"), "Discord only previews links with a scheme")
     }
 
     @Test func theCaptionIsTheTextOrNothingForAPictureAlone() {
@@ -41,6 +60,13 @@ struct LikedImageTests {
         #expect(alone.caption == nil)
         let captioned = liked({ $0.attachmentCount = 1 }, text: "look at him")
         #expect(captioned.caption == "look at him")
+    }
+
+    @Test func aLinkPreviewsTitleReplacesTheBareLinkAsTheCaption() {
+        let link = liked({ $0.embeds = [ArchivedEmbed(type: "video", url: "https://youtu.be/x")] }, text: "https://youtu.be/x")
+        #expect(link.caption(linkTitle: "Cat plays piano") == "Cat plays piano")
+        #expect(link.caption(linkTitle: nil) == "https://youtu.be/x", "no title: the link itself")
+        #expect(liked { $0.attachmentCount = 1 }.caption(linkTitle: nil) == nil)
     }
 
     // MARK: On the show
@@ -61,8 +87,8 @@ struct LikedImageTests {
 
     // MARK: Picking the picture from a fresh copy
 
-    func discordMessage(attachments: [[String: Any]] = [], embeds: [[String: Any]] = []) throws -> DiscordMessage {
-        let json = messageJSON(id: "1", extra: ["attachments": attachments, "embeds": embeds])
+    func discordMessage(_ content: String = "hi", attachments: [[String: Any]] = [], embeds: [[String: Any]] = []) throws -> DiscordMessage {
+        let json = messageJSON(id: "1", content: content, extra: ["attachments": attachments, "embeds": embeds])
         return try JSONDecoder.discord.decode(DiscordMessage.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
@@ -89,6 +115,47 @@ struct LikedImageTests {
 
         let image = try discordMessage(embeds: [["type": "image", "url": "https://i.imgur.com/x.png"]])
         #expect(LikedImage.pick(from: image)?.url.absoluteString == "https://i.imgur.com/x.png", "the link itself, with no preview")
+    }
+
+    @Test func aLinkOnlyMessageShowsItsPreviewsThumbnailWithItsTitle() throws {
+        let youtube = try discordMessage("https://youtu.be/x", embeds: [
+            ["type": "video", "url": "https://youtu.be/x", "title": "Cat plays piano",
+             "thumbnail": ["url": "https://i.ytimg.com/x.jpg", "proxy_url": "https://images-ext-1.discordapp.net/x.jpg"]],
+        ])
+        let picture = try #require(LikedImage.pick(from: youtube))
+        #expect(picture.url.absoluteString == "https://images-ext-1.discordapp.net/x.jpg")
+        #expect(picture.title == "Cat plays piano")
+
+        let untitled = try discordMessage("https://example.org", embeds: [
+            ["type": "link", "url": "https://example.org", "thumbnail": ["url": "https://example.org/og.png"]],
+        ])
+        #expect(LikedImage.pick(from: untitled)?.url.absoluteString == "https://example.org/og.png")
+        #expect(LikedImage.pick(from: untitled)?.title == nil, "no title: the link itself is the caption")
+
+        let noThumbnail = try discordMessage("https://example.org", embeds: [["type": "rich", "title": "Words only"]])
+        #expect(LikedImage.pick(from: noThumbnail) == nil)
+    }
+
+    @Test func aLinkWithTheirOwnWordsKeepsJustTheWords() throws {
+        let message = try discordMessage("this is so me https://youtu.be/x", embeds: [
+            ["type": "video", "title": "Cat plays piano", "thumbnail": ["url": "https://i.ytimg.com/x.jpg"]],
+        ])
+        #expect(LikedImage.pick(from: message) == nil)
+    }
+
+    @Test func aGIFPreviewAlsoKeepsItsMovingVersion() throws {
+        let gif = try discordMessage("https://tenor.com/view/x", embeds: [
+            ["type": "gifv", "url": "https://tenor.com/view/x",
+             "video": ["url": "https://media.tenor.com/x.mp4", "proxy_url": "https://images-ext-1.discordapp.net/x.mp4"],
+             "thumbnail": ["url": "https://media.tenor.com/x.png"]],
+        ])
+        let picture = try #require(LikedImage.pick(from: gif))
+        #expect(picture.movingURL?.absoluteString == "https://images-ext-1.discordapp.net/x.mp4")
+        #expect(picture.title == nil, "a GIF isn't a link card")
+
+        let file = try discordMessage(attachments: [["filename": "a.png", "content_type": "image/png", "url": "https://cdn.discordapp.com/a.png"]],
+                                      embeds: [["type": "gifv", "video": ["url": "https://media.tenor.com/x.mp4"]]])
+        #expect(LikedImage.pick(from: file)?.movingURL == nil, "the picture shown is the file, which has its own frames")
     }
 
     @Test func noPictureInVideosOrText() throws {
@@ -172,6 +239,45 @@ struct LikedImageTests {
         odd.id = "../../etc"
         #expect(await cache(transport).image(for: odd) == nil, "only a real message ID names a file")
         #expect(transport.requests.isEmpty)
+    }
+
+    @Test func aLinkPreviewsTitleIsKeptWithItsPicture() throws {
+        let message = pictureMessage
+        let stored = try #require(LikedImageCache(directory: directory)
+            .store(png, pathExtension: "jpg", moreCount: 0, title: "Cat plays piano", for: message))
+        #expect(stored.title == "Cat plays piano")
+        #expect(LikedImageCache(directory: directory).cached(for: message)?.title == "Cat plays piano")
+    }
+
+    @Test func aGIFPreviewsMovingVersionIsDownloadedNextToItsStill() async throws {
+        let mp4 = Data("MP4DATA".utf8)
+        let transport = FakeTransport { request, _ in
+            let url = request.url!
+            if url.host == "discord.com" {
+                return .init(body: messageJSON(id: url.lastPathComponent, content: "https://tenor.com/view/x", extra: ["embeds": [
+                    ["type": "gifv", "video": ["url": "https://media.tenor.com/x.mp4"], "thumbnail": ["url": "https://media.tenor.com/x.png"]],
+                ]]))
+            }
+            return .init(raw: url.pathExtension == "mp4" ? mp4 : Data("PNGDATA".utf8))
+        }
+        let cache = cache(transport)
+        let message = liked({ $0.embeds = [ArchivedEmbed(type: "gifv", url: "https://tenor.com/view/x")] }, text: "https://tenor.com/view/x")
+
+        let cached = try #require(await cache.image(for: message))
+
+        let moving = try #require(cached.moving)
+        #expect(moving.pathExtension == "mp4")
+        #expect(try Data(contentsOf: moving) == mp4)
+        #expect(cache.cached(for: message)?.moving == moving)
+    }
+
+    @Test func aGIFFileIsItsOwnMovingVersion() throws {
+        let cache = LikedImageCache(directory: directory)
+        let gif = try #require(cache.store(png, pathExtension: "gif", moreCount: 0, for: pictureMessage))
+        #expect(gif.moving == gif.file)
+        var other = pictureMessage
+        other.id = "2"
+        #expect(cache.store(png, pathExtension: "jpg", moreCount: 0, for: other)?.moving == nil)
     }
 
     @Test func prefetchDownloadsEachMessageOnce() async {

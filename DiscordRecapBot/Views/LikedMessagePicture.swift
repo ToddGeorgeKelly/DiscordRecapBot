@@ -24,17 +24,18 @@ struct LikedMessageContent<Quote: View>: View {
             if let picture = loaded ?? (isSnapshot ? LoadedLikedPicture(avatars.likedImages?.cached(for: message)) : nil) {
                 let image = LikedPicture(picture: picture, maxWidth: maxImageWidth, maxHeight: maxImageHeight, badgeSize: badgeSize,
                                          cornerRadius: cornerRadius)
+                let caption = message.caption(linkTitle: picture.title)
                 if captionBeside {
                     HStack(alignment: .top, spacing: spacing) {
                         image
-                        if let caption = message.caption {
+                        if let caption {
                             quote(caption, true)
                         }
                     }
                 } else {
                     VStack(alignment: alignment, spacing: spacing) {
                         image
-                        if let caption = message.caption {
+                        if let caption {
                             quote(caption, true)
                         }
                     }
@@ -51,15 +52,17 @@ struct LikedMessageContent<Quote: View>: View {
     }
 }
 
-/// A liked message's picture read from the cache, and how many more the message has.
+/// A liked message's picture read from the cache, how many more the message has, and a link preview's title.
 struct LoadedLikedPicture: Equatable {
     var image: NSImage
     var moreCount: Int
+    var title: String?
 
     init?(_ cached: LikedImageCache.Cached?) {
         guard let cached, let image = NSImage(contentsOf: cached.file) else { return nil }
         self.image = image
         moreCount = cached.moreCount
+        title = cached.title
     }
 }
 

@@ -113,6 +113,8 @@ nonisolated struct DiscordMessage: Decodable, Sendable {
         }
         var type: String?
         var url: String?
+        /// A link preview's headline, like a YouTube video's name. Only read at show time; not archived.
+        var title: String?
         /// A Tenor or Giphy preview's MP4.
         var video: Media?
         var thumbnail: Media?

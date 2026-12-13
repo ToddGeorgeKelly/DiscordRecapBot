@@ -128,6 +128,11 @@ nonisolated struct LikedMessage: Identifiable, Hashable, Sendable {
         quote == Self.imageStandIn || quote.isEmpty ? nil : quote
     }
 
+    /// The caption under its picture: a link preview's title in place of the bare link, else `caption`.
+    func caption(linkTitle: String?) -> String? {
+        linkTitle ?? caption
+    }
+
     /// The quote for a message, with a stand-in like "🖼️ An image" when it has no text.
     static func quote(for message: ArchivedMessage, in archive: ServerArchive) -> String {
         let text = quote(message.content, in: archive).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -149,11 +154,23 @@ nonisolated struct LikedMessage: Identifiable, Hashable, Sendable {
     /// Embed types that carry a picture: an image link, or a GIF (Tenor, Giphy) whose preview is a still.
     static let imageEmbedTypes: Set<String> = ["image", "gifv"]
 
-    /// Whether a fresh copy of the message may have a picture to show.
+    /// Link preview types (a YouTube video, a website's card) whose thumbnail shows for a message that's only a link.
+    static let linkEmbedTypes: Set<String> = ["link", "video", "rich", "article"]
+
+    /// Whether the text is only links (with a scheme, as Discord previews them; `<…>` too) and space. Anything else
+    /// someone wrote is the joke, so their words show alone.
+    static func isLinkOnly(_ content: String) -> Bool {
+        let words = content.split(whereSeparator: \.isWhitespace)
+        return !words.isEmpty && words.allSatisfy { $0.wholeMatch(of: /<?https?:\/\/[^\s<>]+>?/) != nil }
+    }
+
+    /// Whether a fresh copy of the message may have a picture to show: an image file, an image or GIF preview, or the
+    /// thumbnail of a link preview when the message is only a link.
     static func mayHaveImage(_ message: ArchivedMessage) -> Bool {
         message.attachmentCount > message.attachments.count
             || message.attachments.contains { isImage(filename: $0.filename, contentType: $0.contentType) }
             || message.embeds.contains { imageEmbedTypes.contains($0.type ?? "") }
+            || (isLinkOnly(message.content) && message.embeds.contains { linkEmbedTypes.contains($0.type ?? "") })
     }
 
     /// Discord's markup made readable: `<@id>` → "@Name", `<#id>` → "#channel", `<@&id>` → "@Role", `<:pog:123>` → ":pog:".

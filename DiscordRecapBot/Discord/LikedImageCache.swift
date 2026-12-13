@@ -1,27 +1,40 @@
 import Foundation
 
-/// The picture to show for a liked message: the first image file, else the still of an image or GIF link preview,
-/// plus how many more pictures the message has (the "+N" badge).
+/// The picture to show for a liked message: the first image file, else the still of an image or GIF link preview, else
+/// (for a message that's only a link) the thumbnail of its link preview, plus how many more pictures the message has
+/// (the "+N" badge).
 nonisolated struct LikedImage: Hashable, Sendable {
     var url: URL
     var moreCount: Int
+    /// A link preview's headline, shown as the caption in place of the bare link. Nil for other pictures.
+    var title: String?
+    /// A GIF preview's video, which plays where the picture moves. Nil when the picture is a file (a GIF file has its own frames).
+    var movingURL: URL?
 
     /// Picks the picture from a freshly fetched message, whose file links are signed and still good. Nil when it has none.
     static func pick(from message: DiscordMessage) -> LikedImage? {
         let files = (message.attachments ?? [])
             .filter { LikedMessage.isImage(filename: $0.filename, contentType: $0.contentType) }
             .compactMap { $0.url.flatMap(URL.init(string:)) }
-        let previews = (message.embeds ?? [])
-            .filter { LikedMessage.imageEmbedTypes.contains($0.type ?? "") }
-            .compactMap { embed -> URL? in
-                // The still: Discord's copy first, then the original; an image link with no preview is the picture itself.
-                let link = [embed.thumbnail?.proxyUrl, embed.image?.proxyUrl, embed.thumbnail?.url, embed.image?.url,
-                            embed.type == "image" ? embed.url : nil]
-                return link.lazy.compactMap { $0.flatMap(URL.init(string:)) }.first
-            }
+            .map { LikedImage(url: $0, moreCount: 0) }
+        let linkOnly = LikedMessage.isLinkOnly(message.content)
+        let previews = (message.embeds ?? []).compactMap { embed -> LikedImage? in
+            let type = embed.type ?? ""
+            let isPicture = LikedMessage.imageEmbedTypes.contains(type)
+            guard isPicture || (linkOnly && LikedMessage.linkEmbedTypes.contains(type)) else { return nil }
+            // The still: Discord's copy first, then the original; an image link with no preview is the picture itself.
+            let link = [embed.thumbnail?.proxyUrl, embed.image?.proxyUrl, embed.thumbnail?.url, embed.image?.url,
+                        type == "image" ? embed.url : nil]
+            guard let url = link.lazy.compactMap({ $0.flatMap(URL.init(string:)) }).first else { return nil }
+            let moving = [embed.video?.proxyUrl, embed.video?.url].lazy.compactMap { $0.flatMap(URL.init(string:)) }.first
+            let title = embed.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return LikedImage(url: url, moreCount: 0, title: isPicture || title?.isEmpty != false ? nil : title,
+                              movingURL: type == "gifv" ? moving : nil)
+        }
         let pictures = files + previews
-        guard let first = pictures.first else { return nil }
-        return LikedImage(url: first, moreCount: pictures.count - 1)
+        guard var first = pictures.first else { return nil }
+        first.moreCount = pictures.count - 1
+        return first
     }
 }
 
@@ -32,17 +45,28 @@ nonisolated struct LikedImage: Hashable, Sendable {
 nonisolated struct LikedImageCache: Sendable {
     typealias FetchMessage = @Sendable (_ channelID: String, _ messageID: String) async throws -> DiscordMessage
 
-    /// A downloaded picture and how many more the message has.
+    /// A downloaded picture, how many more the message has, a link preview's title, and the file whose frames play
+    /// where it moves (a GIF file itself, or a GIF preview's video). `moving` may hold a single frame; then it stays still.
     struct Cached: Hashable, Sendable {
         var file: URL
         var moreCount: Int
+        var title: String?
+        var moving: URL?
     }
 
-    /// What's saved next to the picture: its file name (nil when the message turned out to have none) and the extra count.
+    /// What's saved next to the picture: its file name (nil when the message turned out to have none), the extra count,
+    /// a link preview's title, and a GIF preview's video file.
     private struct Info: Codable {
         var fileName: String?
         var moreCount: Int
+        var title: String?
+        var movingFileName: String?
     }
+
+    /// Picture files that may hold frames of their own.
+    static let framedExtensions: Set<String> = ["gif", "webp", "png"]
+    /// Video file types a GIF preview's moving version is saved as.
+    private static let videoExtensions: Set<String> = ["mp4", "webm", "mov", "m4v"]
 
     let directory: URL
     var transport: HTTPTransport = URLSessionTransport()
@@ -69,7 +93,10 @@ nonisolated struct LikedImageCache: Sendable {
     func cached(for message: LikedMessage) -> Cached? {
         guard let info = info(for: message.id), let name = info.fileName else { return nil }
         let file = directory.appending(path: name)
-        return FileManager.default.fileExists(atPath: file.path) ? Cached(file: file, moreCount: info.moreCount) : nil
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let video = info.movingFileName.map { directory.appending(path: $0) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let moving = video ?? (Self.framedExtensions.contains(file.pathExtension.lowercased()) ? file : nil)
+        return Cached(file: file, moreCount: info.moreCount, title: info.title, moving: moving)
     }
 
     /// The message's picture, from disk if downloaded, else fetched fresh and downloaded. Nil when the message can't
@@ -83,13 +110,28 @@ nonisolated struct LikedImageCache: Sendable {
             save(Info(fileName: nil, moreCount: 0), for: message.id)
             return nil
         }
-        guard let (data, response) = try? await transport.data(for: URLRequest(url: picture.url)),
+        guard let data = await download(picture.url) else { return nil }
+        // The moving version is a bonus: without it the still shows.
+        var movingName: String?
+        if let movingURL = picture.movingURL, let video = await download(movingURL) {
+            let found = movingURL.pathExtension.lowercased()
+            let name = message.id + "-moving." + (Self.videoExtensions.contains(found) ? found : "mp4")
+            if (try? video.write(to: directory.appending(path: name), options: .atomic)) != nil { movingName = name }
+        }
+        return store(data, pathExtension: picture.url.pathExtension, moreCount: picture.moreCount, title: picture.title,
+                     movingFileName: movingName, for: message)
+    }
+
+    private func download(_ url: URL) async -> Data? {
+        guard let (data, response) = try? await transport.data(for: URLRequest(url: url)),
               (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
-        return store(data, pathExtension: picture.url.pathExtension, moreCount: picture.moreCount, for: message)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return data
     }
 
     /// Saves a message's downloaded picture. Nil when it can't be written or the ID can't name a file.
-    func store(_ data: Data, pathExtension: String, moreCount: Int, for message: LikedMessage) -> Cached? {
+    func store(_ data: Data, pathExtension: String, moreCount: Int, title: String? = nil, movingFileName: String? = nil,
+               for message: LikedMessage) -> Cached? {
         guard Self.isSafe(message.id) else { return nil }
         let found = pathExtension.lowercased()
         let name = message.id + "." + (LikedMessage.imageExtensions.contains(found) ? found : "img")
@@ -99,7 +141,7 @@ nonisolated struct LikedImageCache: Sendable {
         } catch {
             return nil
         }
-        save(Info(fileName: name, moreCount: moreCount), for: message.id)
+        save(Info(fileName: name, moreCount: moreCount, title: title, movingFileName: movingFileName), for: message.id)
         return cached(for: message)
     }
 

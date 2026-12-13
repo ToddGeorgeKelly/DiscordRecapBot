@@ -66,8 +66,10 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
 
     // MARK: Ranks
 
-    /// Boards that never rank: a duplicate of Messages sent, and boards of single messages.
-    private static let skippedBoardIDs: Set<String> = ["messagesTenPlus", "longestMessages", "mostReactedMessages", MostLiked.boardID]
+    /// Boards that never rank: a duplicate of Messages sent, boards of single messages, and the per-message rates'
+    /// "messages with at least one" counts, which echo Images, Emoji, and @mentions.
+    private static let skippedBoardIDs: Set<String> = ["messagesTenPlus", "longestMessages", "mostReactedMessages", MostLiked.boardID,
+                                                       "imageMessages", "emojiMessages", "mentionMessages"]
     private static let skippedCategories: Set<Leaderboard.Category> = [.pairs, .server, .mosts, .afterHours]
 
     /// Emoji for boards no award uses.

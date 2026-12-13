@@ -12,6 +12,8 @@ nonisolated enum RecapStats {
         var characters = 0, workHours = 0, images = 0, gifs = 0, emojis = 0
         var monologues = 0, chatKills = 0, chatRevivals = 0, haikus = 0
         var pangrams = 0, palindromes = 0, keyboardSmashes = 0, nice = 0, wishes = 0, selfReplies = 0
+        /// Messages with at least one image, emoji, or @mention: the per-message rates' numerators, so they never pass 100%.
+        var imageMessages = 0, emojiMessages = 0, mentionMessages = 0
         var channels = Set<String>()
         /// Messages per day, keyed by day number, with the first timestamp seen that day.
         var days: [Int: (count: Int, date: Date)] = [:]
@@ -92,15 +94,20 @@ nonisolated enum RecapStats {
             tally.words += wordCount
             tally.characters += content.count
             tally.longestMessage = max(tally.longestMessage, content.count)
-            tally.images += imageCount(message)
+            let images = imageCount(message), emojis = emojiCount(content)
+            tally.images += images
+            if images > 0 { tally.imageMessages += 1 }
             if containsGIF(message) { tally.gifs += 1 }
-            tally.emojis += emojiCount(content)
+            tally.emojis += emojis
+            if emojis > 0 { tally.emojiMessages += 1 }
             tally.channels.insert(message.channelID)
             if !isWeekend && (9..<17).contains(hour) { tally.workHours += 1 }
             tally.attachments += message.attachmentCount
             tally.stickers += message.stickerCount
             // Counted like Got @'d (once per person per message, no self, no bots), so both boards share one total.
-            tally.mentionsGiven += Set(message.mentionedUserIDs).count { isHuman($0) && $0 != message.authorID }
+            let mentions = Set(message.mentionedUserIDs).count { isHuman($0) && $0 != message.authorID }
+            tally.mentionsGiven += mentions
+            if mentions > 0 { tally.mentionMessages += 1 }
             tally.reactionsReceived += message.reactions.reduce(0) { $0 + $1.count }
             if message.replyToAuthorID != nil { tally.repliesSent += 1 }
             if message.replyToAuthorID == message.authorID { tally.selfReplies += 1 }
@@ -205,6 +212,9 @@ nonisolated enum RecapStats {
             ("nice", "Nice.", "Messages with a 69 or 420 in them.", .style, \.nice),
             ("wishes", "11:11 wishes", "Messages sent at exactly 11:11, AM or PM.", .timing, \.wishes),
             ("selfReplies", "Self-replies", "Replies to their own messages.", .activity, \.selfReplies),
+            ("imageMessages", "Messages with images", "Messages with at least one image (GIFs not included).", .style, \.imageMessages),
+            ("emojiMessages", "Messages with emoji", "Messages with at least one emoji typed in the text.", .style, \.emojiMessages),
+            ("mentionMessages", "Messages with @mentions", "Messages that @ at least one other person.", .activity, \.mentionMessages),
         ]
         var boards = specs.map { spec in
             userBoard(spec.id, spec.title, spec.blurb, spec.category) { Double($0[keyPath: spec.value]) }

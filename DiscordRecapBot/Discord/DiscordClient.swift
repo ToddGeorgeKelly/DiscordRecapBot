@@ -86,6 +86,11 @@ nonisolated final class DiscordClient: Sendable {
         try await get("users/@me")
     }
 
+    /// Anyone's account, with the banner and profile color the member list leaves out.
+    func user(id: String) async throws -> DiscordUser {
+        try await get("users/\(id)")
+    }
+
     /// One member of the server, with their role IDs.
     func member(guildID: String, userID: String) async throws -> DiscordMember {
         try await get("guilds/\(guildID)/members/\(userID)")

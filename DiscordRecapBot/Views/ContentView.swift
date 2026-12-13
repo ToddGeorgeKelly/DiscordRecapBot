@@ -38,7 +38,7 @@ struct ContentView: View {
     }
 
     private var avatars: StageAvatars {
-        StageAvatars(guildID: selection?.guildID ?? "", users: results?.archive.users ?? [:], cache: .standard)
+        model.avatars(guildID: selection?.guildID ?? "")
     }
 
     var body: some View {

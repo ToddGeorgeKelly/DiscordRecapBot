@@ -171,8 +171,7 @@ struct SidebarView: View {
             }
             .tag(SidebarItem(guildID: guildID, page: .award(award.id)))
         }
-        .environment(\.stageAvatars, StageAvatars(guildID: guildID, users: model.results[guildID]?.archive.users ?? [:],
-                                                   cache: .standard))
+        .environment(\.stageAvatars, model.avatars(guildID: guildID))
     }
 
     private func group<Content: View>(_ title: String, guildID: String, openByDefault: Bool,

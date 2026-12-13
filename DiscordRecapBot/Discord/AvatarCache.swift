@@ -34,6 +34,27 @@ nonisolated struct AvatarCache: Sendable {
     /// or the download fails; failures aren't remembered, so the next call tries again.
     @concurrent func imageData(for user: ArchivedUser, guildID: String) async -> Data? {
         guard let file = fileURL(for: user), let url = Self.url(for: user, guildID: guildID) else { return nil }
+        return await download(url, to: file)
+    }
+
+    // MARK: Banners and decorations
+
+    /// Where a banner or decoration (see `ProfileArt`) is cached, next to the avatars.
+    func fileURL(for image: CDNImage) -> URL {
+        directory.appending(path: image.fileName)
+    }
+
+    /// A banner's or decoration's bytes, from disk if cached, else downloaded and cached. Nil when the download fails.
+    @concurrent func imageData(for image: CDNImage) async -> Data? {
+        await download(image.url, to: fileURL(for: image))
+    }
+
+    /// A banner's or decoration's cached file, downloading it first if needed, for decoding animated frames.
+    @concurrent func file(for image: CDNImage) async -> URL? {
+        await imageData(for: image) == nil ? nil : fileURL(for: image)
+    }
+
+    private func download(_ url: URL, to file: URL) async -> Data? {
         if let cached = try? Data(contentsOf: file) { return cached }
         guard let (data, response) = try? await transport.data(for: URLRequest(url: url)),
               (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }

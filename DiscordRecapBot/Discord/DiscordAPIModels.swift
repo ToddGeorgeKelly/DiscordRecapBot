@@ -9,6 +9,12 @@ nonisolated struct DiscordUser: Decodable, Sendable {
     var globalName: String?
     var avatar: String?
     var bot: Bool?
+    /// Profile banner hash ("a_" when animated). Only `GET /users/{id}` sends it.
+    var banner: String?
+    /// The profile color as 0xRRGGBB. Only `GET /users/{id}` sends it.
+    var accentColor: Int?
+    /// The avatar decoration ("frame") they wear everywhere.
+    var avatarDecorationData: DiscordDecoration?
 
     var displayName: String { globalName ?? username }
 }
@@ -25,6 +31,16 @@ nonisolated struct DiscordMember: Decodable, Sendable {
     var avatar: String?
     /// IDs of the roles they hold, not including @everyone.
     var roles: [String]?
+    /// A server-specific profile banner hash, used over their own banner.
+    var banner: String?
+    /// A server-specific avatar decoration, used over their own.
+    var avatarDecorationData: DiscordDecoration?
+}
+
+/// An avatar decoration: its CDN asset ("a_" when animated) and the shop item it came from.
+nonisolated struct DiscordDecoration: Decodable, Sendable {
+    var asset: String
+    var skuId: String?
 }
 
 nonisolated struct DiscordRole: Decodable, Sendable {
@@ -141,7 +157,8 @@ nonisolated extension ArchivedUser {
     /// A message author or reactor; no nickname or server avatar is known from these.
     init(_ user: DiscordUser) {
         self.init(id: user.id, displayName: user.displayName, isBot: user.bot ?? false,
-                  username: user.username, globalName: user.globalName, avatarHash: user.avatar)
+                  username: user.username, globalName: user.globalName, avatarHash: user.avatar,
+                  decorationAsset: user.avatarDecorationData?.asset)
     }
 
     init(_ member: DiscordMember) {
@@ -149,6 +166,8 @@ nonisolated extension ArchivedUser {
         displayName = member.nick ?? member.user.displayName
         nickname = member.nick
         guildAvatarHash = member.avatar
+        guildBannerHash = member.banner
+        decorationAsset = member.avatarDecorationData?.asset ?? member.user.avatarDecorationData?.asset
     }
 }
 

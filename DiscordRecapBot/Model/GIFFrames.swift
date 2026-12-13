@@ -41,7 +41,7 @@ nonisolated struct GIFFrames: @unchecked Sendable {
         GIFMedia.Kind(url: file) == .video ? await video(file) : image(file)
     }
 
-    /// Every frame of a GIF with its delay, like a browser plays it: delays under 0.02 s count as 0.1 s.
+    /// Every frame of a GIF (or animated PNG) with its delay, like a browser plays it: delays under 0.02 s count as 0.1 s.
     private static func image(_ file: URL) -> GIFFrames? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
@@ -70,9 +70,13 @@ nonisolated struct GIFFrames: @unchecked Sendable {
 
     private static func delay(_ source: CGImageSource, _ index: Int) -> Double {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        // GIFs and animated PNGs (like Discord's avatar decorations) keep their delays under different keys.
         let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
         let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double).flatMap { $0 > 0 ? $0 : nil }
-            ?? gif?[kCGImagePropertyGIFDelayTime] as? Double ?? 0.1
+            ?? gif?[kCGImagePropertyGIFDelayTime] as? Double
+            ?? (png?[kCGImagePropertyAPNGUnclampedDelayTime] as? Double).flatMap { $0 > 0 ? $0 : nil }
+            ?? png?[kCGImagePropertyAPNGDelayTime] as? Double ?? 0.1
         return delay < 0.02 ? 0.1 : delay
     }
 

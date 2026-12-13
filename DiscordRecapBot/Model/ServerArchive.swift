@@ -54,6 +54,10 @@ nonisolated struct ArchivedUser: Codable, Hashable, Sendable {
     var avatarHash: String?
     /// A server-specific avatar, used over `avatarHash` when set.
     var guildAvatarHash: String?
+    /// A server-specific profile banner, used over their own (which is fetched separately, see `ProfileCache`).
+    var guildBannerHash: String?
+    /// The avatar decoration ("frame") they wear here: the server one if set, else their own.
+    var decorationAsset: String?
 
     /// Every name chat might type for this person, display name first, without repeats.
     var names: [String] {

@@ -240,6 +240,10 @@ final class RecapModel {
     /// Servers whose custom awards are being recounted in the background; only the newest edit's recount is kept.
     private var customAwardRecounts = LoadTracker()
     private let store = ArchiveStore.standard
+    /// Fetched banners and profile colors by user ID, shared by every server. Read from disk at launch.
+    private(set) var profiles: [String: UserProfile] = [:]
+    /// Running profile fetches, one per server.
+    @ObservationIgnored private var profileFetches: [String: Task<Void, Never>] = [:]
 
     var isScanning: Bool { scanTask != nil }
     /// The scan target's saved archive, if it has one.
@@ -252,6 +256,7 @@ final class RecapModel {
 
     init() {
         savedServers = store.savedServers()
+        Task { profiles.merge(await Self.savedProfiles()) { fetchedMeanwhile, _ in fetchedMeanwhile } }
         if let first = savedServers.first { setExpanded(true, guildID: first.guildID) }
         // Recaps the host left released keep being answered: load those servers so their responders can start.
         for server in savedServers where store.recapRelease(guildID: server.guildID).pollingChannelID != nil {
@@ -426,6 +431,7 @@ final class RecapModel {
                 let built = await ServerResults.build(refreshed, store: store)
                 guard loads.finish(ticket, guildID: guildID) else { return }
                 results[guildID] = built.catchingUp(with: store)
+                fetchProfiles(for: refreshed)
             } catch {
                 errorMessage = "Couldn't refresh the roles: \(error.localizedDescription)"
             }
@@ -665,7 +671,7 @@ final class RecapModel {
             guard let self else { return nil }
             let archive = results[guildID]?.archive
             return await SlideRenderer.png(of: post.session, serverName: archive?.guildName ?? "Server",
-                                           avatars: StageAvatars(guildID: guildID, users: archive?.users ?? [:], cache: .standard),
+                                           avatars: avatars(guildID: guildID),
                                            gifs: gifCache())
         }, upload: { channelID, png, filename, content in
             try await client.postImage(channelID: channelID, png: png, filename: filename, content: content)
@@ -881,11 +887,12 @@ final class RecapModel {
 
     /// Draws a recap slide, fetching the person's avatar and favorite GIF first so they're in the picture.
     private func recapPNG(_ recap: PersonalRecap, guildID: String) async -> Data? {
-        let users = results[guildID]?.archive.users ?? [:]
-        if let user = users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
+        let avatars = avatars(guildID: guildID)
+        if let user = avatars.users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
+        if let frame = avatars.art(userID: recap.userID)?.decoration() { _ = await AvatarCache.standard.imageData(for: frame) }
         let gifs = gifCache()
         if let gif = recap.favorites.gif { await gifs.prefetch([gif]) }
-        return await SlideRenderer.png(of: recap, avatars: StageAvatars(guildID: guildID, users: users, cache: .standard), gifs: gifs)
+        return await SlideRenderer.png(of: recap, avatars: avatars, gifs: gifs)
     }
 
     private struct RecapDrawingError: LocalizedError {
@@ -920,9 +927,37 @@ final class RecapModel {
         }
         savedServers = store.savedServers()
         expandedGuildIDs.insert(archive.guildID)
+        fetchProfiles(for: archive)
         if let error, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
             errorMessage = error.localizedDescription + " Progress was saved; press Resume Scan to continue."
         }
+    }
+
+    // MARK: Profiles
+
+    /// Who's who for avatar circles, banners, and frames in this server.
+    func avatars(guildID: String) -> StageAvatars {
+        StageAvatars(guildID: guildID, users: results[guildID]?.archive.users ?? [:], profiles: profiles, cache: .standard)
+    }
+
+    /// Fetches the banners and profile colors of the server's members who don't have them yet (everyone, with
+    /// `refresh`), one at a time in the background. Needs the bot token; skipped while a fetch for the server runs.
+    func fetchProfiles(for archive: ServerArchive, refresh: Bool = false) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let guildID = archive.guildID
+        guard !token.isEmpty, profileFetches[guildID] == nil else { return }
+        let userIDs = ProfileFetcher.userIDs(in: archive)
+        guard !userIDs.isEmpty else { return }
+        let fetcher = ProfileFetcher(cache: .standard, client: DiscordClient(token: token))
+        profileFetches[guildID] = Task {
+            let fetched = await fetcher.fetch(userIDs, refresh: refresh)
+            profiles.merge(fetched) { _, new in new }
+            profileFetches[guildID] = nil
+        }
+    }
+
+    @concurrent private static func savedProfiles() async -> [String: UserProfile] {
+        ProfileCache.standard.all()
     }
 
     /// Reads and crunches a server's archive in the background, unless it's loaded or already loading.

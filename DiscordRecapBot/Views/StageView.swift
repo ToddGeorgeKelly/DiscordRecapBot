@@ -1,4 +1,6 @@
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The streamable awards show: a fixed 1920×1080 dark stage, scaled to fit whatever size the window is.
 /// Space reveals or moves on, Esc goes back to the grid, the arrow keys step through the finale.
@@ -19,10 +21,10 @@ struct StageView: View {
                 .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .background(.black)
-        .environment(\.stageAvatars, StageAvatars(guildID: guildID, users: model.results[guildID]?.archive.users ?? [:],
-                                                   cache: .standard))
+        .environment(\.stageAvatars, model.avatars(guildID: guildID))
         .environment(\.stageGIFs, model.gifCache())
         .environment(\.stageIsRevealing, model.isRevealing(guildID: guildID))
+        .environment(\.animatesProfileArt, true)
         .navigationTitle("\(serverName) · Stage")
         .focusable()
         .focusEffectDisabled()
@@ -790,12 +792,20 @@ private struct Confetti: View {
     }
 }
 
-/// Who's who for the stage's avatar circles: the server's people and where their pictures are cached.
-/// No cache (as in previews) means initials only.
+/// Who's who for the stage's avatar circles: the server's people, their fetched profiles, and where their pictures
+/// (avatars, banners, decorations) are cached. No cache (as in previews) means initials only.
 struct StageAvatars {
     var guildID = ""
     var users: [String: ArchivedUser] = [:]
+    /// Banners and profile colors by user ID, from `ProfileCache`.
+    var profiles: [String: UserProfile] = [:]
     var cache: AvatarCache?
+
+    /// A person's banner, profile color, and decoration here. Nil for a pair or someone not in the archive.
+    func art(userID: String?) -> ProfileArt? {
+        guard let userID, let user = users[userID] else { return nil }
+        return ProfileArt(userID: userID, guildID: guildID, user: user, profile: profiles[userID])
+    }
 }
 
 extension EnvironmentValues {
@@ -805,10 +815,14 @@ extension EnvironmentValues {
     @Entry var stageIsSnapshot = false
     /// True while a reveal waits on its last read of the vote channel, so the stage's Reveal button shows it's on its way.
     @Entry var stageIsRevealing = false
+    /// True on the live stage, where animated avatar decorations (and, later, banners) move. Everywhere else, and in
+    /// snapshots, they're still.
+    @Entry var animatesProfileArt = false
 }
 
 /// A person's avatar, loaded from the cache in the background (or right away in a snapshot). Initials on a steady color show until it loads,
 /// and stay when there's no avatar, no saved profile (archives from before avatars need a rescan), or the download fails.
+/// Their avatar decoration ("frame") is drawn over it, a little bigger, moving only where `animatesProfileArt` is on.
 struct AvatarCircle: View {
     /// Nil for a pair, which always shows initials.
     let userID: String?
@@ -835,6 +849,7 @@ struct AvatarCircle: View {
                         .transition(.opacity)
                 }
             }
+            .overlay { AvatarDecoration(art: avatars.art(userID: userID), size: size) }
             .task(id: user) {
                 image = nil
                 guard let user, let cache = avatars.cache,
@@ -844,6 +859,47 @@ struct AvatarCircle: View {
     }
 
     private var user: ArchivedUser? { userID.flatMap { avatars.users[$0] } }
+}
+
+/// An avatar decoration drawn centered over an avatar of `size`, at `scale` times its size (Discord's frames overhang
+/// the avatar). Still unless `animatesProfileArt` is on and it's not a snapshot; nothing when they wear none.
+struct AvatarDecoration: View {
+    static let scale: CGFloat = 1.2
+
+    let art: ProfileArt?
+    let size: CGFloat
+    @Environment(\.stageAvatars) private var avatars
+    @Environment(\.stageIsSnapshot) private var isSnapshot
+    @Environment(\.animatesProfileArt) private var animates
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var still: NSImage?
+    @State private var frames: GIFFrames?
+
+    private var animated: Bool { animates && !isSnapshot }
+    private var stillImage: CDNImage? { art?.decoration() }
+    private var movingImage: CDNImage? { animated ? art?.decoration(animated: true) : nil }
+
+    var body: some View {
+        ZStack {
+            if let frames {
+                AnimatedFrames(frames: frames, isPaused: reduceMotion)
+            } else if let image = still ?? (isSnapshot ? stillImage.flatMap(avatars.cachedImage) : nil) {
+                Image(nsImage: image).resizable().scaledToFit()
+            }
+        }
+        .frame(width: size * Self.scale, height: size * Self.scale)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: [stillImage, movingImage]) {
+            still = nil
+            frames = nil
+            guard !isSnapshot, let cache = avatars.cache, let stillImage else { return }
+            if let data = await cache.imageData(for: stillImage) { still = NSImage(data: data) }
+            guard let movingImage, movingImage.isAnimated, let file = await cache.file(for: movingImage),
+                  let loaded = await GIFFrames.load(file) else { return }
+            frames = loaded
+        }
+    }
 }
 
 /// A few avatars side by side, overlapping a little, each ringed so they stay apart. Empty draws nothing.
@@ -1295,5 +1351,63 @@ extension StagePreviewData {
         session.enterPrediction(voterID: "carl", text: "max")
         session.reveal()
         return session
+    }
+}
+
+#Preview("Avatar frames") {
+    HStack(spacing: 40) {
+        ForEach([24, 64, 160] as [CGFloat], id: \.self) { size in
+            AvatarCircle(userID: "alice", name: "Alice", colorID: "alice", size: size)
+        }
+        AvatarCircle(userID: "bob", name: "Bob", colorID: "bob", size: 160)
+            .environment(\.animatesProfileArt, true)
+    }
+    .padding(60)
+    .background(.black)
+    .environment(\.stageAvatars, StagePreviewData.framedAvatars)
+}
+
+extension StagePreviewData {
+    /// Alice wears a still frame and Bob an animated one, both drawn into a temporary cache (a gold ring with gems).
+    static var framedAvatars: StageAvatars {
+        let cache = AvatarCache(directory: FileManager.default.temporaryDirectory.appending(path: "DiscordRecapBot-preview-frames"))
+        let users = ["alice": ArchivedUser(id: "alice", displayName: "Alice", isBot: false, decorationAsset: "preview_frame"),
+                     "bob": ArchivedUser(id: "bob", displayName: "Bob", isBot: false, decorationAsset: "a_preview_frame")]
+        let avatars = StageAvatars(guildID: "g", users: users, cache: cache)
+        try? FileManager.default.createDirectory(at: cache.directory, withIntermediateDirectories: true)
+        for id in ["alice", "bob"] {
+            for animated in [false, true] {
+                guard let image = avatars.art(userID: id)?.decoration(animated: animated) else { continue }
+                writeSampleFrame(to: cache.fileURL(for: image), frames: image.isAnimated ? 12 : 1)
+            }
+        }
+        return avatars
+    }
+
+    private static func writeSampleFrame(to file: URL, frames count: Int) {
+        let side = 240
+        guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, count, nil)
+        else { return }
+        for frame in 0..<count {
+            guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            let center = CGFloat(side) / 2
+            // The avatar fills 1/1.2 of the frame; the ring sits on its edge.
+            let radius = center / AvatarDecoration.scale
+            context.setStrokeColor(CGColor(red: 0.95, green: 0.75, blue: 0.2, alpha: 1))
+            context.setLineWidth(10)
+            context.strokeEllipse(in: CGRect(x: center - radius, y: center - radius, width: radius * 2, height: radius * 2))
+            for gem in 0..<6 {
+                let angle = CGFloat(gem) / 6 * 2 * .pi + CGFloat(frame) / CGFloat(max(count, 1)) * .pi / 3
+                let point = CGPoint(x: center + cos(angle) * radius, y: center + sin(angle) * radius)
+                context.setFillColor(CGColor(red: 0.8, green: 0.2, blue: 0.6, alpha: 1))
+                context.fillEllipse(in: CGRect(x: point.x - 14, y: point.y - 14, width: 28, height: 28))
+            }
+            guard let image = context.makeImage() else { return }
+            CGImageDestinationAddImage(destination, image,
+                                       [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: 0.08]] as CFDictionary)
+        }
+        CGImageDestinationFinalize(destination)
     }
 }

@@ -64,7 +64,7 @@ struct StageGIF: View {
 }
 
 /// Decoded frames played on a loop, timed by each frame's delay. Paused shows the first frame.
-private struct AnimatedFrames: View {
+struct AnimatedFrames: View {
     let frames: GIFFrames
     let isPaused: Bool
     @State private var start = Date.now

@@ -58,4 +58,130 @@ struct LikedImageTests {
                              hostID: "", mostLiked: liked)
         #expect(show.likedMessagesToPrefetch.map(\.id) == ["1", "3"], "winner and runners-up only; 4 isn't on the stage")
     }
+
+    // MARK: Picking the picture from a fresh copy
+
+    func discordMessage(attachments: [[String: Any]] = [], embeds: [[String: Any]] = []) throws -> DiscordMessage {
+        let json = messageJSON(id: "1", extra: ["attachments": attachments, "embeds": embeds])
+        return try JSONDecoder.discord.decode(DiscordMessage.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    @Test func picksTheFirstImageFileAndCountsTheRest() throws {
+        let message = try discordMessage(attachments: [
+            ["filename": "notes.txt", "content_type": "text/plain", "url": "https://cdn.discordapp.com/notes.txt"],
+            ["filename": "a.png", "content_type": "image/png", "url": "https://cdn.discordapp.com/a.png?ex=1"],
+            ["filename": "b.JPG", "url": "https://cdn.discordapp.com/b.JPG"],
+        ], embeds: [["type": "gifv", "thumbnail": ["url": "https://media.tenor.com/x.png"]]])
+        let picture = try #require(LikedImage.pick(from: message))
+        #expect(picture.url.absoluteString == "https://cdn.discordapp.com/a.png?ex=1")
+        #expect(picture.moreCount == 2, "the second file and the GIF")
+    }
+
+    @Test func withoutImageFilesPicksAnImageOrGIFPreviewsStill() throws {
+        let gif = try discordMessage(embeds: [
+            ["type": "link", "url": "https://example.org", "thumbnail": ["url": "https://example.org/og.png"]],
+            ["type": "gifv", "url": "https://tenor.com/view/x", "video": ["url": "https://media.tenor.com/x.mp4"],
+             "thumbnail": ["url": "https://media.tenor.com/x.png", "proxy_url": "https://images-ext-1.discordapp.net/x.png"]],
+        ])
+        let picture = try #require(LikedImage.pick(from: gif))
+        #expect(picture.url.absoluteString == "https://images-ext-1.discordapp.net/x.png", "Discord's copy of the still")
+        #expect(picture.moreCount == 0, "a link preview isn't a picture")
+
+        let image = try discordMessage(embeds: [["type": "image", "url": "https://i.imgur.com/x.png"]])
+        #expect(LikedImage.pick(from: image)?.url.absoluteString == "https://i.imgur.com/x.png", "the link itself, with no preview")
+    }
+
+    @Test func noPictureInVideosOrText() throws {
+        #expect(LikedImage.pick(from: try discordMessage()) == nil)
+        #expect(LikedImage.pick(from: try discordMessage(attachments: [
+            ["filename": "clip.mp4", "content_type": "video/mp4", "url": "https://cdn.discordapp.com/clip.mp4"],
+        ])) == nil)
+    }
+
+    // MARK: The cache
+
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let png = Data("PNGDATA".utf8)
+
+    /// Discord's API answers with `attachments` for every message except `missing`; anything else is the picture.
+    func transport(attachments: [[String: Any]] = [["filename": "a.png", "content_type": "image/png",
+                                                     "url": "https://cdn.discordapp.com/a.png"],
+                                                    ["filename": "b.png", "content_type": "image/png",
+                                                     "url": "https://cdn.discordapp.com/b.png"]],
+                   missing: Set<String> = []) -> FakeTransport {
+        let png = png
+        return FakeTransport { request, _ in
+            let url = request.url!
+            if url.host == "discord.com" {
+                if missing.contains(url.lastPathComponent) { return .init(status: 404, body: ["message": "Unknown Message"]) }
+                return .init(body: messageJSON(id: url.lastPathComponent, extra: ["attachments": attachments]))
+            }
+            return .init(raw: png)
+        }
+    }
+
+    func cache(_ transport: FakeTransport) -> LikedImageCache {
+        let client = DiscordClient(token: "t", transport: transport, sleep: SleepRecorder().sleep)
+        return LikedImageCache(directory: directory, transport: transport,
+                               fetchMessage: { try await client.message(channelID: $0, messageID: $1) })
+    }
+
+    var pictureMessage: LikedMessage { liked { $0.attachmentCount = 2 } }
+
+    @Test func downloadsThePictureOnceFromAFreshCopyThenReadsFromDisk() async throws {
+        let transport = transport()
+        let cache = cache(transport)
+        let message = pictureMessage
+        #expect(cache.cached(for: message) == nil)
+
+        let first = try #require(await cache.image(for: message))
+        let second = await cache.image(for: message)
+
+        #expect(first.moreCount == 1)
+        #expect(try Data(contentsOf: first.file) == png)
+        #expect(second == first)
+        #expect(cache.cached(for: message) == first, "a snapshot reads it straight from disk")
+        #expect(transport.requests.map { $0.url?.absoluteString } == [
+            "https://discord.com/api/v10/channels/general/messages/1", "https://cdn.discordapp.com/a.png",
+        ])
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "Authorization") == nil, "the bot token stays with Discord")
+    }
+
+    @Test func aMessageWithNoPictureIsRememberedSoItIsntFetchedAgain() async {
+        let transport = transport(attachments: [])
+        let cache = cache(transport)
+        #expect(await cache.image(for: pictureMessage) == nil)
+        #expect(await cache.image(for: pictureMessage) == nil)
+        #expect(transport.requests.count == 1)
+    }
+
+    @Test func aFailedFetchFallsBackAndIsTriedAgainLater() async {
+        let transport = transport(missing: ["1"])
+        let cache = cache(transport)
+        #expect(await cache.image(for: pictureMessage) == nil)
+        #expect(await cache.image(for: pictureMessage) == nil)
+        #expect(transport.requests.count == 2)
+        #expect(cache.cached(for: pictureMessage) == nil)
+    }
+
+    @Test func withoutATokenOrAPictureNothingIsFetched() async {
+        let transport = transport()
+        #expect(await LikedImageCache(directory: directory, transport: transport).image(for: pictureMessage) == nil)
+        #expect(await cache(transport).image(for: liked({ _ in }, text: "words")) == nil)
+        var odd = pictureMessage
+        odd.id = "../../etc"
+        #expect(await cache(transport).image(for: odd) == nil, "only a real message ID names a file")
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test func prefetchDownloadsEachMessageOnce() async {
+        let transport = transport()
+        let cache = cache(transport)
+        var other = pictureMessage
+        other.id = "2"
+        await cache.prefetch([pictureMessage, other, pictureMessage, liked({ _ in }, text: "words")])
+        #expect(cache.cached(for: pictureMessage) != nil)
+        #expect(cache.cached(for: other) != nil)
+        #expect(transport.requests.count == 4)
+    }
 }

@@ -108,6 +108,8 @@ nonisolated struct DiscordMessage: Decodable, Sendable {
         /// A link preview's video or picture. Only read at show time, to play GIFs; not archived.
         struct Media: Decodable, Sendable {
             var url: String?
+            /// Discord's own copy of a preview picture, which loads even when the original site blocks downloads.
+            var proxyUrl: String?
         }
         var type: String?
         var url: String?

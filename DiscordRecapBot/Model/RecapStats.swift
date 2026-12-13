@@ -435,14 +435,23 @@ nonisolated enum RecapStats {
         return pairEntries(pairs, name: name)
     }
 
-    /// Two people sending the same text in one channel within `jinxWindow`. Each message jinxes at most once,
-    /// with the closest earlier match by someone else, so a pile-on of "lol" doesn't count every pair.
+    /// Two people sending the same text in one channel within `jinxWindow`, one pair per jinx.
     private static func jinxEntries(_ archive: ServerArchive, name: (String) -> String) -> [Leaderboard.Entry] {
+        var pairs: [String: Int] = [:]
+        for jinx in jinxes(in: archive) {
+            pairs[pairKey(jinx.earlier.authorID, jinx.later.authorID), default: 0] += 1
+        }
+        return pairEntries(pairs, name: name)
+    }
+
+    /// Every jinx: a message and the closest earlier one by someone else in the same channel, within `jinxWindow`,
+    /// that says the same thing. Each message jinxes at most once, so a pile-on of "lol" doesn't count every pair.
+    static func jinxes(in archive: ServerArchive) -> [(earlier: ArchivedMessage, later: ArchivedMessage)] {
         let said = archive.messages.compactMap { message -> (message: ArchivedMessage, text: String)? in
             guard archive.users[message.authorID]?.isBot != true, let text = Wordplay.jinxText(message.content) else { return nil }
             return (message, text)
         }
-        var pairs: [String: Int] = [:]
+        var found: [(earlier: ArchivedMessage, later: ArchivedMessage)] = []
         for channelSaid in Dictionary(grouping: said, by: \.message.channelID).values {
             let ordered = channelSaid.sorted { ($0.message.timestamp, $0.message.id) < ($1.message.timestamp, $1.message.id) }
             for (index, current) in ordered.enumerated() {
@@ -450,10 +459,10 @@ nonisolated enum RecapStats {
                     .prefix { current.message.timestamp.timeIntervalSince($0.message.timestamp) <= jinxWindow }
                 guard let match = earlier.first(where: { $0.text == current.text && $0.message.authorID != current.message.authorID })
                 else { continue }
-                pairs[pairKey(match.message.authorID, current.message.authorID), default: 0] += 1
+                found.append((match.message, current.message))
             }
         }
-        return pairEntries(pairs, name: name)
+        return found
     }
 
     /// The same key whichever way round the two people come.

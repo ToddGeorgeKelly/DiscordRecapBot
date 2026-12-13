@@ -3,6 +3,8 @@ import SwiftUI
 /// The Recaps page: every member who gets a `!recap` slide, and the selected one's slide scaled to fit, for the host to review.
 struct RecapsView: View {
     let results: ServerResults
+    /// The banners and profile colors still downloading (or just finished), if any.
+    var profileProgress: DownloadProgress?
     /// The Release recaps switch, `!recap` channel, and request log.
     let release: RecapReleasePanel
     @State private var selectedID: String?
@@ -13,6 +15,15 @@ struct RecapsView: View {
             release
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
+            if let profileProgress {
+                DownloadProgressView(progress: profileProgress)
+                    .frame(maxWidth: 360, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                    .help("Banners and profile colors download one person at a time. Slides fill in as they arrive.")
+                    .transition(.opacity)
+            }
             Divider()
             memberList(members)
         }
@@ -75,7 +86,8 @@ struct RecapMemberRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ProfileBannerView(backdrop: ProfileBackdrop(art: avatars.art(userID: user.id)))
+            ProfileBannerView(backdrop: ProfileBackdrop(art: avatars.art(userID: user.id),
+                                                        isProfilePending: avatars.isProfilePending(userID: user.id)))
                 .frame(height: Self.bannerHeight)
                 .clipShape(.rect(cornerRadius: 6))
             HStack(alignment: .bottom, spacing: 8) {

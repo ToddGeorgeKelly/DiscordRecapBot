@@ -50,12 +50,23 @@ nonisolated struct ProfileFetcher: Sendable {
         (archive.memberIDs ?? []).filter { archive.users[$0]?.isBot == false }.sorted()
     }
 
-    /// Fetches everyone in `userIDs` without a saved profile (everyone, with `refresh`) and returns what was fetched.
-    /// A deleted account is saved as a bare profile so it isn't asked for again; other failures are skipped and
-    /// retried next time. Stops early when cancelled.
-    @concurrent func fetch(_ userIDs: [String], refresh: Bool = false) async -> [String: UserProfile] {
+    /// What `fetch` reports as it goes, for the progress bar and so each banner shows as soon as it arrives.
+    enum Event: Hashable, Sendable {
+        /// Who it's about to fetch: those without a saved profile (everyone, with `refresh`).
+        case started(userIDs: [String])
+        /// One person done: their profile, or nil when it couldn't be fetched (retried next time).
+        case fetched(userID: String, profile: UserProfile?)
+    }
+
+    /// Fetches everyone in `userIDs` without a saved profile (everyone, with `refresh`) and returns what was fetched,
+    /// reporting each result to `onEvent` before asking for the next. A deleted account is saved as a bare profile so
+    /// it isn't asked for again; other failures are skipped and retried next time. Stops early when cancelled.
+    @concurrent func fetch(_ userIDs: [String], refresh: Bool = false,
+                           onEvent: @Sendable (Event) async -> Void = { _ in }) async -> [String: UserProfile] {
+        let pending = userIDs.filter { refresh || cache.profile(userID: $0) == nil }
+        await onEvent(.started(userIDs: pending))
         var fetched: [String: UserProfile] = [:]
-        for userID in userIDs where refresh || cache.profile(userID: userID) == nil {
+        for userID in pending {
             if Task.isCancelled { break }
             let profile: UserProfile
             do {
@@ -63,10 +74,12 @@ nonisolated struct ProfileFetcher: Sendable {
             } catch DiscordError.http(status: 404, _) {
                 profile = UserProfile()
             } catch {
+                await onEvent(.fetched(userID: userID, profile: nil))
                 continue
             }
             try? cache.save(profile, userID: userID)
             fetched[userID] = profile
+            await onEvent(.fetched(userID: userID, profile: profile))
         }
         return fetched
     }

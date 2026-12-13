@@ -530,9 +530,10 @@ private struct StageWinnerBackdrop: View {
 
     var body: some View {
         let art = avatars.art(userID: userID)
-        let backdrop = ProfileBackdrop(art: art, animates: animates, isSnapshot: isSnapshot, reduceMotion: reduceMotion)
+        let backdrop = ProfileBackdrop(art: art, animates: animates, isSnapshot: isSnapshot, reduceMotion: reduceMotion,
+                                       isProfilePending: avatars.isProfilePending(userID: userID))
         ZStack {
-            if backdrop.still != nil {
+            if backdrop.still != nil || backdrop.isProfilePending {
                 ProfileBannerView(backdrop: backdrop)
                     .blur(radius: 24)
                     .overlay { Color.black.opacity(0.35) }
@@ -839,6 +840,16 @@ struct StageAvatars {
     /// Banners and profile colors by user ID, from `ProfileCache`.
     var profiles: [String: UserProfile] = [:]
     var cache: AvatarCache?
+    /// People a running profile fetch hasn't reached yet.
+    var pendingProfileIDs: Set<String> = []
+
+    /// True while their profile (banner and color) is still on its way, so their backdrop shows it's loading rather
+    /// than a plain black fill. False once it arrives or fails, and for anyone the fetch isn't getting. Someone with
+    /// an older saved profile (a refresh) keeps showing that.
+    func isProfilePending(userID: String?) -> Bool {
+        guard let userID else { return false }
+        return profiles[userID] == nil && pendingProfileIDs.contains(userID)
+    }
 
     /// A person's banner, profile color, and decoration here. Nil for a pair or someone not in the archive.
     func art(userID: String?) -> ProfileArt? {

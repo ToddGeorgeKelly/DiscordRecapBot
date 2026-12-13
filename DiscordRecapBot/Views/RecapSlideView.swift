@@ -32,7 +32,8 @@ struct RecapSlideView: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .background {
             RecapBackdrop(backdrop: ProfileBackdrop(art: avatars.art(userID: recap.userID), animates: animates,
-                                                    isSnapshot: isSnapshot, reduceMotion: reduceMotion))
+                                                    isSnapshot: isSnapshot, reduceMotion: reduceMotion,
+                                                    isProfilePending: avatars.isProfilePending(userID: recap.userID)))
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)

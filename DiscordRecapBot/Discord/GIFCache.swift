@@ -81,11 +81,18 @@ nonisolated struct GIFCache: Sendable {
         return file
     }
 
-    /// Downloads every GIF that isn't cached yet, one at a time so Discord isn't asked for many messages at once.
-    @concurrent func prefetch(_ refs: [GIFRef]) async {
-        for ref in refs {
+    /// Downloads every GIF that isn't cached yet, one at a time so Discord isn't asked for many messages at once,
+    /// telling `onEvent` how many need downloading and then how each went. Cached ones aren't counted (they're still
+    /// passed through `media(for:)`, which saves a video's missing still).
+    @concurrent func prefetch(_ refs: [GIFRef], onEvent: @Sendable (DownloadEvent) async -> Void = { _ in }) async {
+        var seen = Set<GIFRef>()
+        let unique = refs.filter { seen.insert($0).inserted }
+        let missing = Set(unique.filter { cachedFile(for: $0) == nil })
+        await onEvent(.started(total: missing.count))
+        for ref in unique {
             if Task.isCancelled { return }
-            _ = await media(for: ref)
+            let file = await media(for: ref)
+            if missing.contains(ref) { await onEvent(.item(succeeded: file != nil)) }
         }
     }
 

@@ -36,14 +36,28 @@ nonisolated struct ProfileBackdrop: Hashable, Sendable {
     /// The animated banner to play over the still, only where it may move. Nil otherwise.
     let moving: CDNImage?
 
+    /// True while their profile hasn't been fetched yet (see `StageAvatars.isProfilePending`). Never in a snapshot.
+    let isProfilePending: Bool
+    /// Drawn once as a posted image, which never shows loading.
+    let isSnapshot: Bool
+
     /// `animates` is the `animatesProfileArt` flag; posted images (`isSnapshot`) and Reduce Motion stay still.
-    init(art: ProfileArt?, animates: Bool = false, isSnapshot: Bool = false, reduceMotion: Bool = false) {
+    init(art: ProfileArt?, animates: Bool = false, isSnapshot: Bool = false, reduceMotion: Bool = false,
+         isProfilePending: Bool = false) {
+        self.isProfilePending = isProfilePending && !isSnapshot
+        self.isSnapshot = isSnapshot
         let fill = art?.accentRGB.map { RGB(red: $0.red, green: $0.green, blue: $0.blue) } ?? .black
         self.fill = fill
         fade = Self.readable(fill)
         still = art?.banner()
         let mayMove = animates && !isSnapshot && !reduceMotion && art?.hasAnimatedBanner == true
         moving = mayMove ? art?.banner(animated: true) : nil
+    }
+
+    /// Whether to shimmer over the fill: while the banner downloads, or while their profile (and so whether they have
+    /// a banner at all) is still on its way. With no banner to wait for, the fill is final. Never in a posted image.
+    func showsLoading(isDownloadingBanner: Bool) -> Bool {
+        !isSnapshot && (isProfilePending || (still != nil && isDownloadingBanner))
     }
 
     /// True when the profile color is too light for white text, so it was deepened for the fade.

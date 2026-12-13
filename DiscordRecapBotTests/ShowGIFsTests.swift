@@ -236,6 +236,18 @@ struct ShowGIFsTests {
         #expect(GIFCache(directory: directory).cachedFile(for: ref("giphy:x")) == nil)
     }
 
+    @Test func prefetchReportsHowManyNeedDownloadingThenEachResult() async throws {
+        let transport = transport(failing: ["m1"])
+        let cache = cache(transport)
+        _ = await cache.media(for: ref("giphy:Cached"))
+        let events = EventRecorder<DownloadEvent>()
+
+        await cache.prefetch([ref("giphy:Cached"), ref("giphy:New"), ref("tenor:12345")]) { events.record($0) }
+
+        #expect(events.values == [.started(total: 2), .item(succeeded: true), .item(succeeded: false)],
+                "a GIF already on disk isn't counted")
+    }
+
     // MARK: The show
 
     let tenorRef = GIFRef(key: "tenor:1", label: "cat dance", link: "https://tenor.com/view/cat-dance-gif-1", sources: [])

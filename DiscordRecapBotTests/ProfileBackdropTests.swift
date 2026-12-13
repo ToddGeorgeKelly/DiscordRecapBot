@@ -93,4 +93,22 @@ struct ProfileBackdropTests {
         #expect(ProfileBackdrop.soloWinnerID([pair]) == nil)
         #expect(ProfileBackdrop.soloWinnerID([]) == nil)
     }
+
+    // MARK: Loading
+
+    @Test func shimmersWhileTheBannerDownloadsButNotWithNoBanner() {
+        let banner = ProfileBackdrop(art: art(banner: "b"))
+        #expect(banner.showsLoading(isDownloadingBanner: true))
+        #expect(!banner.showsLoading(isDownloadingBanner: false), "loaded (or failed): the banner or the fill shows")
+        #expect(!ProfileBackdrop(art: art(accent: 5)).showsLoading(isDownloadingBanner: true), "no banner, nothing to wait for")
+    }
+
+    @Test func shimmersWhileTheirProfileIsStillComingButNeverInAPostedImage() {
+        let pending = ProfileBackdrop(art: art(), isProfilePending: true)
+        #expect(pending.showsLoading(isDownloadingBanner: false), "not black: their banner may be on its way")
+        #expect(!ProfileBackdrop(art: art(), isProfilePending: false).showsLoading(isDownloadingBanner: false))
+
+        let snapshot = ProfileBackdrop(art: art(banner: "b"), isSnapshot: true, isProfilePending: true)
+        #expect(!snapshot.showsLoading(isDownloadingBanner: true))
+    }
 }

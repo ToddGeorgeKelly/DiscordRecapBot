@@ -244,6 +244,10 @@ final class RecapModel {
     private(set) var profiles: [String: UserProfile] = [:]
     /// Running profile fetches, one per server.
     @ObservationIgnored private var profileFetches: [String: Task<Void, Never>] = [:]
+    /// Each server's people a running profile fetch hasn't reached yet, so their banners show as loading.
+    private var pendingProfiles: [String: Set<String>] = [:]
+    /// Batch downloads running in the background (profiles, show GIFs), for the progress bars.
+    private(set) var downloads = DownloadTracker()
 
     var isScanning: Bool { scanTask != nil }
     /// The scan target's saved archive, if it has one.
@@ -530,7 +534,16 @@ final class RecapModel {
         gifPrefetches[guildID]?.cancel()
         let refs = show.gifsToPrefetch
         let cache = gifCache()
-        gifPrefetches[guildID] = Task { await cache.prefetch(refs) }
+        let ticket = downloads.start(.showGIFs, guildID: guildID)
+        gifPrefetches[guildID] = Task {
+            await cache.prefetch(refs) { @MainActor [weak self] event in
+                switch event {
+                case .started(let total): self?.downloads.setTotal(total, for: ticket)
+                case .item(let succeeded): self?.downloads.record(succeeded: succeeded, for: ticket)
+                }
+            }
+            finishDownload(ticket)
+        }
         slidePosters[guildID]?.stop()
         slidePosters[guildID] = nil
         pausedPosts.remove(guildID)
@@ -942,7 +955,8 @@ final class RecapModel {
 
     /// Who's who for avatar circles, banners, and frames in this server.
     func avatars(guildID: String) -> StageAvatars {
-        StageAvatars(guildID: guildID, users: results[guildID]?.archive.users ?? [:], profiles: profiles, cache: .standard)
+        StageAvatars(guildID: guildID, users: results[guildID]?.archive.users ?? [:], profiles: profiles, cache: .standard,
+                     pendingProfileIDs: pendingProfiles[guildID] ?? [])
     }
 
     /// Fetches the banners and profile colors of the server's members who don't have them yet (everyone, with
@@ -954,10 +968,34 @@ final class RecapModel {
         let userIDs = ProfileFetcher.userIDs(in: archive)
         guard !userIDs.isEmpty else { return }
         let fetcher = ProfileFetcher(cache: .standard, client: DiscordClient(token: token))
+        let ticket = downloads.start(.profiles, guildID: guildID)
         profileFetches[guildID] = Task {
-            let fetched = await fetcher.fetch(userIDs, refresh: refresh)
-            profiles.merge(fetched) { _, new in new }
+            // Each profile goes in as it arrives, so banners pop in one by one instead of all at the end.
+            await fetcher.fetch(userIDs, refresh: refresh) { @MainActor [weak self] event in
+                guard let self else { return }
+                switch event {
+                case .started(let pending):
+                    pendingProfiles[guildID] = Set(pending)
+                    downloads.setTotal(pending.count, for: ticket)
+                case .fetched(let userID, let profile):
+                    if let profile { profiles[userID] = profile }
+                    pendingProfiles[guildID]?.remove(userID)
+                    downloads.record(succeeded: profile != nil, for: ticket)
+                }
+            }
+            pendingProfiles[guildID] = nil
+            finishDownload(ticket)
             profileFetches[guildID] = nil
+        }
+    }
+
+    /// Ends a download's progress bar: it says how it went for a moment (longer when some failed), then fades away.
+    private func finishDownload(_ ticket: DownloadTracker.Ticket) {
+        guard downloads.finish(ticket) else { return }
+        let hadFailures = (downloads.progress(for: ticket)?.failed ?? 0) > 0
+        Task {
+            try? await Task.sleep(for: .seconds(hadFailures ? 5 : 2))
+            withAnimation(.easeOut(duration: 0.4)) { downloads.dismiss(ticket) }
         }
     }
 

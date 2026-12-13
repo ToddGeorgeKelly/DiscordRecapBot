@@ -100,7 +100,8 @@ struct ContentView: View {
         } else if selection?.page == .recaps, let results, let guildID = selection?.guildID {
             let release = model.recapRelease(guildID: guildID)
             let responder = model.recapResponders[guildID]
-            RecapsView(results: results, release: RecapReleasePanel(
+            RecapsView(results: results, profileProgress: model.downloads.progress(of: .profiles, guildID: guildID),
+                       release: RecapReleasePanel(
                 channels: results.archive.channels, release: release,
                 channelName: release.channelID.map { model.channelName($0, guildID: guildID) } ?? "",
                 hasToken: !model.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

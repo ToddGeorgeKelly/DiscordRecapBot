@@ -83,6 +83,13 @@ struct SidebarView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Banners, profile colors, and show GIFs downloading in the background, on every page.
+            DownloadsFooter(entries: model.downloads.visible()) { guildID in
+                model.savedServers.count > 1 ? model.savedServers.first { $0.guildID == guildID }?.guildName : nil
+            }
+            .animation(.easeOut(duration: 0.3), value: model.downloads.visible())
+        }
         .navigationTitle("Year in Review")
         .toolbar {
             if let results = selection.flatMap({ model.results[$0.guildID] }) {

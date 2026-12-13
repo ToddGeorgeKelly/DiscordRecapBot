@@ -206,6 +206,45 @@ struct ProfileArtTests {
         #expect(cache.profile(userID: "2") == nil)
     }
 
+    @Test func reportsWhoItWillFetchThenEachResultAsItArrives() async throws {
+        let events = EventRecorder<ProfileFetcher.Event>()
+        // How many results had been reported when each request went out.
+        let reportedBefore = EventRecorder<Int>()
+        let transport = FakeTransport { request, _ in
+            reportedBefore.record(events.values.count)
+            return switch request.url!.lastPathComponent {
+            case "3": .init(status: 403, body: ["message": "Missing Access"])
+            default: .init(body: ["id": request.url!.lastPathComponent, "username": "x", "banner": "b"])
+            }
+        }
+        let cache = ProfileCache(directory: directory)
+        try cache.save(UserProfile(bannerHash: "old"), userID: "2")
+
+        let fetched = await ProfileFetcher(cache: cache, client: client(transport)).fetch(["1", "2", "3", "4"]) {
+            events.record($0)
+        }
+
+        #expect(events.values == [.started(userIDs: ["1", "3", "4"]),
+                                  .fetched(userID: "1", profile: UserProfile(bannerHash: "b")),
+                                  .fetched(userID: "3", profile: nil),
+                                  .fetched(userID: "4", profile: UserProfile(bannerHash: "b"))])
+        #expect(reportedBefore.values == [1, 2, 3], "each result is reported before the next request, so banners pop in one by one")
+        #expect(fetched.keys.sorted() == ["1", "4"])
+    }
+
+    @Test func stageAvatarsKnowWhoseProfileIsStillComing() {
+        let users = ["1": ArchivedUser(id: "1", displayName: "A", isBot: false),
+                     "2": ArchivedUser(id: "2", displayName: "B", isBot: false),
+                     "3": ArchivedUser(id: "3", displayName: "C", isBot: false)]
+        let avatars = StageAvatars(guildID: "g1", users: users, profiles: ["2": UserProfile()],
+                                   pendingProfileIDs: ["1", "2"])
+
+        #expect(avatars.isProfilePending(userID: "1"))
+        #expect(!avatars.isProfilePending(userID: "2"), "already has a profile (a refresh keeps showing the old one)")
+        #expect(!avatars.isProfilePending(userID: "3"), "not being fetched: their fallback is final")
+        #expect(!avatars.isProfilePending(userID: nil))
+    }
+
     @Test func fetchesTheServersMembersButNotBotsOrPeopleWhoLeft() {
         var archive = ServerArchive(guildID: "g1", guildName: "Friends", rangeStart: .distantPast, rangeEnd: .distantFuture)
         archive.users = ["3": ArchivedUser(id: "3", displayName: "C", isBot: false),
@@ -235,4 +274,13 @@ struct ProfileArtTests {
         #expect(frames.images.count == 2)
         #expect(frames.delays.map { ($0 * 100).rounded() / 100 } == [0.25, 0.5])
     }
+}
+
+/// Collects values from concurrent code for a test to check afterwards.
+final class EventRecorder<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _values: [Value] = []
+    var values: [Value] { lock.withLock { _values } }
+
+    func record(_ value: Value) { lock.withLock { _values.append(value) } }
 }

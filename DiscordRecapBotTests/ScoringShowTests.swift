@@ -278,4 +278,34 @@ struct ScoringShowTests {
         #expect(!won("alice", .perMessage) && won("bob", .perMessage))
         #expect(won("alice", .both) && won("bob", .both))
     }
+
+    // MARK: CSV
+
+    @Test func theCSVAddsAPerMessageBoardAfterEachRateableAwardsCountBoard() {
+        let boards = recapBoards + [game.board("repliesReceived", [("bob", 280), ("alice", 50)])]
+        let csv = CSVExport.csv(for: boards, awards: Award.all, minMessages: 100)
+        #expect(csv == """
+            Leaderboard,Rank,Name,Value,Detail
+            messages,1,Alice,500,
+            messages,2,Bob,200,
+            messages,3,Dana,100,
+            messages,4,Carl,50,
+            nightOwl,1,Alice,100,
+            nightOwl,2,Bob,80,
+            nightOwl,3,Carl,40,
+            Night Owl per message,1,Bob,0.4,80 of 200
+            Night Owl per message,2,Alice,0.2,100 of 500
+            Night Owl per message,3,Dana,0,0 of 100
+            repliesReceived,1,Bob,280,
+            repliesReceived,2,Alice,50,
+            Conversation Starter per message,1,Bob,1.4,280 replies on 200 messages
+            Conversation Starter per message,2,Alice,0.1,50 replies on 500 messages
+            Conversation Starter per message,3,Dana,0,0 replies on 100 messages
+
+            """)
+    }
+
+    @Test func theCSVWithoutAwardsHasNoPerMessageBoards() {
+        #expect(!CSVExport.csv(for: recapBoards).contains("per message"))
+    }
 }

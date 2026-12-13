@@ -96,7 +96,8 @@ struct SidebarView: View {
                 let archive = results.archive
                 Menu("Export", systemImage: "square.and.arrow.up") {
                     Button("Leaderboards (CSV)…") {
-                        export(Data(CSVExport.csv(for: results.boards).utf8), type: .commaSeparatedText,
+                        export(Data(CSVExport.csv(for: results.boards, awards: results.awards,
+                                                   minMessages: model.scoringSettings(guildID: archive.guildID).minMessages).utf8), type: .commaSeparatedText,
                                name: "\(archive.guildName) 2026 Leaderboards")
                     }
                     Button("Raw data (JSON)…") {

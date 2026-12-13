@@ -214,8 +214,9 @@ private struct StageTile: View {
             winnerNames(tile.everyWinner, stat: tile.rateWinners.first?.valueText)
         case .split:
             VStack(spacing: 2) {
-                sideRow(.overall, tile.winners, stat: AwardShow.format(tile.winners[0].value))
-                sideRow(.perMessage, tile.rateWinners.map(\.entry), stat: tile.rateWinners[0].valueText)
+                ForEach(tile.sideLines, id: \.side) { line in
+                    sideRow(StageSide(line.side), line.winners, stat: line.stat)
+                }
             }
         case .sweep:
             winnerNames(tile.winners)
@@ -625,21 +626,32 @@ private struct StageAward: View {
     }
 
     /// Both mode, different winners: most overall on the left, per message on the right, each with two runners-up.
+    /// When the spotlight hands the big spot to per message, it's on the left and most overall is smaller on the right.
     private var splitReveal: some View {
         VStack(spacing: 24) {
             HStack(alignment: .top, spacing: 0) {
-                StageSideColumn(side: .overall, winners: tile.winners, stat: countStat(tile.winners[0]),
-                                runnersUp: countSideRunnersUp.map { ($0, countRunnerUpText($0)) },
-                                shownRunnersUp: shownRunnersUp, reduceMotion: reduceMotion)
+                let sides = tile.sides
+                sideColumn(sides[0], prominent: true)
                 Rectangle()
                     .fill(.white.opacity(0.15))
                     .frame(width: 2, height: 500)
                     .padding(.horizontal, 40)
-                StageSideColumn(side: .perMessage, winners: tile.rateWinners.map(\.entry), stat: rateStat(tile.rateWinners[0]),
-                                runnersUp: rateSideRunnersUp.map { ($0.entry, $0.runnerUpText) },
-                                shownRunnersUp: shownRunnersUp, reduceMotion: reduceMotion)
+                sideColumn(sides[1], prominent: !tile.perMessageLeads)
             }
             guessersRow
+        }
+    }
+
+    private func sideColumn(_ side: AwardShow.Tile.Side, prominent: Bool) -> some View {
+        switch side {
+        case .overall:
+            StageSideColumn(side: .overall, winners: tile.winners, stat: countStat(tile.winners[0]),
+                            runnersUp: countSideRunnersUp.map { ($0, countRunnerUpText($0)) },
+                            shownRunnersUp: shownRunnersUp, reduceMotion: reduceMotion, prominent: prominent)
+        case .perMessage:
+            StageSideColumn(side: .perMessage, winners: tile.rateWinners.map(\.entry), stat: rateStat(tile.rateWinners[0]),
+                            runnersUp: rateSideRunnersUp.map { ($0.entry, $0.runnerUpText) },
+                            shownRunnersUp: shownRunnersUp, reduceMotion: reduceMotion, prominent: prominent)
         }
     }
 
@@ -734,6 +746,10 @@ private struct StageRunnerUpEntrance: ViewModifier {
 /// The two ways to win in Both mode.
 private enum StageSide {
     case overall, perMessage
+
+    init(_ side: AwardShow.Tile.Side) {
+        self = side == .overall ? .overall : .perMessage
+    }
 
     var title: String { self == .overall ? "Most overall" : "Per message" }
     var icon: String { self == .overall ? "sum" : "divide" }
@@ -830,15 +846,19 @@ private struct StageSideColumn: View {
     let runnersUp: [(Leaderboard.Entry, String)]
     let shownRunnersUp: Int
     let reduceMotion: Bool
+    /// The big spot. The spotlight's secondary side (most overall) is smaller and dimmer.
+    var prominent = true
 
     var body: some View {
         VStack(spacing: 18) {
-            StageSidePill(side: side)
-            StageWinnerFaces(winners: winners, size: 170, nameSize: 52)
-            StageStatBlock(stat: stat, color: side.color)
+            StageSidePill(side: side, size: prominent ? 22 : 18)
+            StageWinnerFaces(winners: winners, size: prominent ? 170 : 120, nameSize: prominent ? 52 : 38)
+            StageStatBlock(stat: stat, color: side.color, bigSize: prominent ? 64 : 46)
             StageSmallRunnersUp(entries: runnersUp, shown: shownRunnersUp, reduceMotion: reduceMotion)
                 .padding(.top, 14)
         }
+        .opacity(prominent ? 1 : 0.85)
+        .padding(.top, prominent ? 0 : 40)
         .frame(width: 720)
     }
 }

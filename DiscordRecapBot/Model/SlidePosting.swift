@@ -144,7 +144,8 @@ nonisolated struct SlidePost: Identifiable, Sendable {
 nonisolated extension SlidePost {
     /// What follows the award's name on a reveal post, by how it was scored:
     /// " goes to **Alice**", " goes to **Bob** — 40% of their messages",
-    /// " — most overall: **Alice** (100), per message: **Bob** (40% of their messages)", or for a sweep
+    /// " — most overall: **Alice** (100), per message: **Bob** (40% of their messages)" (per message first when it has
+    /// the spotlight), or for a sweep
     /// " goes to **Alice** — most overall (300) and per message (60% of their messages)".
     static func winnersText(_ tile: AwardShow.Tile) -> String {
         let counted = tile.winners.map(\.label).formatted(.list(type: .and))
@@ -152,7 +153,10 @@ nonisolated extension SlidePost {
         let rated = tile.rateWinners.map(\.label).formatted(.list(type: .and))
         let rate = tile.rateWinners.first.map { "\($0.valueText) \($0.captionText)" } ?? ""
         if tile.isSweep { return " goes to **\(counted)** — most overall (\(count)) and per message (\(rate))" }
-        if tile.isSplit { return " — most overall: **\(counted)** (\(count)), per message: **\(rated)** (\(rate))" }
+        if tile.isSplit {
+            let sides = tile.sides.map { $0 == .overall ? "most overall: **\(counted)** (\(count))" : "per message: **\(rated)** (\(rate))" }
+            return " — " + sides.joined(separator: ", ")
+        }
         if !tile.rateWinners.isEmpty { return " goes to **\(rated)** — \(rate)" }
         return " goes to **\(counted)**"
     }

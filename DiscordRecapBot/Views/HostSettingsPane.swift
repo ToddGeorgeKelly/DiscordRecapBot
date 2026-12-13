@@ -8,8 +8,6 @@ struct HostSettingsPane: View {
     let serverName: String
     /// The running show, or nil before it starts.
     let session: ShowSession?
-    /// A placeholder until the scoring settings have a spotlight threshold.
-    @State private var spotlightThreshold = 3
 
     private var showRunning: Bool { session != nil }
 
@@ -75,10 +73,7 @@ struct HostSettingsPane: View {
                 model.setScoringSettings($0, guildID: guildID)
             }
             if scoring.mode == .both {
-                // TODO: wire to ScoringSettings spotlight threshold
-                Stepper("Spotlight the per-message winner at \(spotlightThreshold)+ awards",
-                        value: $spotlightThreshold, in: 1...20)
-                help("When the overall winner already has this many awards, the per-message winner takes the big spot on stage. (Not hooked up yet.)")
+                spotlightStepper(scoring)
             }
             TextField("Max awards per person in the show",
                       value: Binding(get: { model.maxAwardsPerPerson(guildID: guildID) },
@@ -91,6 +86,21 @@ struct HostSettingsPane: View {
             header("3  Scoring & limits", .scoring)
         } footer: {
             Text("The share of total on rare awards applies right away; the rest takes effect on Restart Show. `!recap` ranks and the CSV use the scoring right away.")
+        }
+    }
+
+    /// Both mode's spotlight threshold: Off, or 1–20 big spots per person.
+    private func spotlightStepper(_ scoring: ScoringSettings) -> some View {
+        let range = ScoringSettings.spotlightRange
+        return Group {
+            Stepper(value: Binding(get: { scoring.spotlight ?? 0 }, set: { value in
+                var changed = scoring
+                changed.spotlight = value < range.lowerBound ? nil : min(value, range.upperBound)
+                model.setScoringSettings(changed, guildID: guildID)
+            }), in: 0...range.upperBound) {
+                LabeledContent("Spotlight", value: scoring.spotlight.map { "\($0) big \($0 == 1 ? "spot" : "spots") per person" } ?? "Off")
+            }
+            help("Someone who'd win more than this many awards most overall keeps the big spot on stage only where they lead most clearly; on the rest, the per-message winner takes it. Both still get the role and count for predictions.")
         }
     }
 

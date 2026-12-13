@@ -31,6 +31,14 @@ nonisolated struct ScoringSettings: Hashable, Sendable {
     var minMessages = ScoringSettings.defaultMinMessages
     /// Whether per-message wins count toward the max awards per person.
     var perMessageWinsCountTowardCap = true
+    /// Both mode's spotlight threshold: someone who'd win more than this many awards most overall keeps the big spot
+    /// only on their most deserved ones (see `Spotlight`). Nil is Off. Kept while another mode is picked.
+    var spotlight: Int? = nil
+
+    static let spotlightRange = 1...20
+
+    /// The spotlight threshold when it has an effect: only in Both.
+    var activeSpotlight: Int? { mode == .both ? spotlight : nil }
 }
 
 extension ScoringSettings {
@@ -73,7 +81,7 @@ extension ArchiveStore {
         directory.appending(path: "\(guildID)-scoring.txt")
     }
 
-    /// This server's scoring mode, saved as e.g. "both 100 cap". The defaults when nothing (or nothing readable) is saved.
+    /// This server's scoring mode, saved as e.g. "both 100 cap", plus the spotlight threshold when it's on ("both 100 cap 3"). The defaults when nothing (or nothing readable) is saved.
     func scoringSettings(guildID: String) -> ScoringSettings {
         guard let text = try? String(contentsOf: scoringURL(guildID: guildID), encoding: .utf8) else { return ScoringSettings() }
         let parts = text.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -81,6 +89,9 @@ extension ArchiveStore {
         var settings = ScoringSettings(mode: mode)
         if let minimum = parts.dropFirst().first.flatMap({ Int($0) }), minimum > 0 { settings.minMessages = minimum }
         if parts.count > 2 { settings.perMessageWinsCountTowardCap = parts[2] != "nocap" }
+        if let spotlight = parts.dropFirst(3).first.flatMap({ Int($0) }), ScoringSettings.spotlightRange.contains(spotlight) {
+            settings.spotlight = spotlight
+        }
         return settings
     }
 
@@ -92,7 +103,8 @@ extension ArchiveStore {
             return
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let text = "\(settings.mode.rawValue) \(settings.minMessages) \(settings.perMessageWinsCountTowardCap ? "cap" : "nocap")"
+        var text = "\(settings.mode.rawValue) \(settings.minMessages) \(settings.perMessageWinsCountTowardCap ? "cap" : "nocap")"
+        if let spotlight = settings.spotlight { text += " \(spotlight)" }
         try text.write(to: file, atomically: true, encoding: .utf8)
     }
 }

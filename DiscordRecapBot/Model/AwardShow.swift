@@ -100,6 +100,8 @@ nonisolated struct AwardShow: Sendable {
         var rateWinners: [RateBoard.Row] = []
         /// Each correct guess and who it picked, sorted by guesser name. In Both a guess for either winner counts.
         var correctCalls: [Call] = []
+        /// The spotlight threshold handed this Both award's big spot to the per-message winner (see `Spotlight`).
+        var perMessageLeads = false
         var id: String { award.id }
         var isMosts: Bool { mosts != nil }
         var guessersLine: String { AwardShow.guessersLine(correctGuessers.map(\.name)) }
@@ -112,11 +114,49 @@ nonisolated struct AwardShow: Sendable {
             !winners.isEmpty && Set(winners.map(\.id)) == Set(rateWinners.map(\.id))
         }
 
-        /// Every winner once: the count winners, then rate winners who aren't also count winners. For avatars,
-        /// names, and the profile backdrop.
+        /// Every winner once, the big spot's first: the count winners, then rate winners who aren't also count
+        /// winners, or the other way round when the per-message winner has the spotlight. For avatars, names, and the
+        /// profile backdrop.
         var everyWinner: [Leaderboard.Entry] {
             let countIDs = Set(winners.map(\.id))
-            return winners + rateWinners.filter { !countIDs.contains($0.id) }.map(\.entry)
+            let rated = rateWinners.filter { !countIDs.contains($0.id) }.map(\.entry)
+            return perMessageLeads ? rated + winners : winners + rated
+        }
+
+        /// The winners with the big spot: per message on a tile scored by rate only or handed the spotlight, most
+        /// overall otherwise.
+        var mainWinners: [Leaderboard.Entry] {
+            switch revealLayout {
+            case .rates: rateWinners.map(\.entry)
+            case .split where perMessageLeads: rateWinners.map(\.entry)
+            case .counts, .split, .sweep: winners
+            }
+        }
+
+        /// A Both award's two ways to win.
+        enum Side: Hashable, Sendable {
+            case overall, perMessage
+        }
+
+        /// A two-winner tile's sides, the big spot first: per message first when it has the spotlight.
+        var sides: [Side] { perMessageLeads ? [.perMessage, .overall] : [.overall, .perMessage] }
+
+        /// One side of a two-winner tile: "Σ Alice 889" or "÷ Bob 53%".
+        struct SideLine: Hashable, Sendable {
+            var side: Side
+            var winners: [Leaderboard.Entry]
+            var stat: String
+        }
+
+        /// The grid tile's rows for two different winners, in `sides` order. Empty unless the tile is split.
+        var sideLines: [SideLine] {
+            guard isSplit, let count = winners.first, let rate = rateWinners.first else { return [] }
+            return sides.map { side in
+                switch side {
+                case .overall: SideLine(side: .overall, winners: winners, stat: AwardShow.format(count.value))
+                case .perMessage: SideLine(side: .perMessage, winners: rateWinners.map(\.entry), stat: rate.valueText)
+                }
+            }
         }
 
         /// "Bean (Mochi)" for each correct call, for the stage's "Called it" line.
@@ -237,6 +277,8 @@ nonisolated struct AwardShow: Sendable {
     private var leftOut: [String: Set<String>] = [:]
     /// People the limit kicked in for, in the order they were capped.
     private var capped: [AwardCap.Capped] = []
+    /// Both awards whose big spot the spotlight threshold handed to the per-message winner.
+    private var spotlit: Set<String> = []
     /// Server Mosts stats with data, one tile each.
     private let mostsBoards: [Leaderboard]
     /// The GIFs the GIF slides play.
@@ -297,6 +339,19 @@ nonisolated struct AwardShow: Sendable {
         winners = outcome.winners
         leftOut = outcome.leftOut
         capped = outcome.capped
+        spotlit = Spotlight.swapped(spotlightContests(allowed), limit: scoring.activeSpotlight)
+    }
+
+    /// The awards on the grid as `Spotlight` sees them, after the cap: count winners, the next count, and the share.
+    private func spotlightContests(_ allowed: [Award]) -> [Spotlight.Contest] {
+        guard scoring.activeSpotlight != nil else { return [] }
+        return allowed.compactMap { award in
+            guard let countWinners = winners[award.id], !countWinners.isEmpty else { return nil }
+            let share = shares.share(value: countWinners[0].value, boardID: award.boardID).map { $0.value / $0.total } ?? 0
+            return Spotlight.Contest(awardID: award.id, countWinners: countWinners,
+                                     runnerUp: runnersUp(for: award.id, count: 1).first?.value, share: share,
+                                     perMessageWinners: Set((winners[AwardCap.key(award.id, .perMessage)] ?? []).flatMap(\.people)))
+        }
     }
 
     // MARK: Running the show
@@ -396,7 +451,8 @@ nonisolated struct AwardShow: Sendable {
                 let rateRows = rateBoards[id]?.rows ?? []
                 let rateWinners = (winners[AwardCap.key(id, .perMessage)] ?? []).compactMap { entry in rateRows.first { $0.id == entry.id } }
                 return Tile(award: award, state: state(of: id), winners: winners[id] ?? [], correctGuessers: calls.map(\.guesser),
-                            scoring: scoring.mode(of: id, rateBoards: rateBoards), rateWinners: rateWinners, correctCalls: calls)
+                            scoring: scoring.mode(of: id, rateBoards: rateBoards), rateWinners: rateWinners, correctCalls: calls,
+                            perMessageLeads: spotlit.contains(id))
             }
             if tiles.isEmpty { continue }
             if column == .afterHours {

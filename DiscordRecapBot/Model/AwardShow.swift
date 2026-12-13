@@ -290,6 +290,8 @@ nonisolated struct AwardShow: Sendable {
     private struct Round: Sendable {
         var mode = GuessMode.winner
         var votes: [String: Vote] = [:]
+        /// The mode voting last opened in; nil when voting never opened.
+        var announcedMode: GuessMode?
     }
 
     /// Show these columns' After Hours tiles. Off by default.
@@ -307,8 +309,13 @@ nonisolated struct AwardShow: Sendable {
     private(set) var predicting: String?
     /// Whether the award in play is taking guesses. Opening a tile leaves this off until the host presses Open Voting.
     private(set) var isVotingOpen = false
-    /// What the award in play guesses. The host picks it before voting opens.
+    /// What the award in play guesses. The host picks it before voting opens, or while it's stopped.
     private(set) var guessMode = GuessMode.winner
+    /// The award in play had its voting restarted and is taking fresh guesses. Off again once voting stops.
+    private(set) var isVotingRestarted = false
+    /// Goes up each time an announcement is due again for an award that already had one: a restart, or a reopen in
+    /// a different mode. `SlideQueue` reads it to offer the announcement slide afresh.
+    private(set) var reannouncements = 0
 
     private let awards: [Award]
     /// Every board, After Hours included, for judging which awards are cut.
@@ -342,7 +349,12 @@ nonisolated struct AwardShow: Sendable {
     /// People left out of the results; they can't win or vote.
     private let hidden: Set<String>
     private var names: [String: String]
-    private var openVotes: [String: Vote] = [:]
+    /// Every guess held for the award in play, of either kind. Only the ones of the current mode count (`openVotes`).
+    private var heldVotes: [String: Vote] = [:]
+    /// The mode the award in play's voting last opened in; nil until it first opens.
+    private var announcedMode: GuessMode?
+    /// Guesses sent before this (the last restart) don't count.
+    private var acceptsGuessesFrom = Date.distantPast
     /// Guesses (and their mode) for awards the host left before revealing, picked back up when they reopen.
     private var leftVotes: [String: Round] = [:]
     /// Each revealed award's final guesses. A revealed Server Mosts tile has none, so it adds nobody to the scoreboard.
@@ -418,14 +430,16 @@ nonisolated struct AwardShow: Sendable {
         predicting = awardID
         isVotingOpen = false
         guessMode = round.mode
-        openVotes = round.votes
+        heldVotes = round.votes
+        announcedMode = round.announcedMode
         return true
     }
 
-    /// The award in play is waiting for Open Voting, and no guesses of the other kind are held for it.
-    var canChangeGuessMode: Bool { predicting != nil && !isVotingOpen && openVotes.isEmpty }
+    /// The award in play isn't taking guesses: before Open Voting, or stopped. Guesses held of the other kind stay
+    /// held but don't count in the new mode; switching back brings them back.
+    var canChangeGuessMode: Bool { predicting != nil && !isVotingOpen }
 
-    /// Picks what the award in play guesses. Fails once voting is open, or while it holds guesses from earlier.
+    /// Picks what the award in play guesses. Fails while voting is open.
     @discardableResult
     mutating func setGuessMode(_ mode: GuessMode) -> Bool {
         guard canChangeGuessMode else { return false }
@@ -433,11 +447,40 @@ nonisolated struct AwardShow: Sendable {
         return true
     }
 
-    /// Starts taking guesses on the award in play. Fails when nothing's in play or voting is already open.
+    /// Starts (or, after a stop, resumes) taking guesses on the award in play, keeping any already in.
+    /// Fails when nothing's in play or voting is already open.
     @discardableResult
     mutating func openVoting() -> Bool {
         guard predicting != nil, !isVotingOpen else { return false }
+        if let announcedMode, announcedMode != guessMode { reannouncements += 1 }
+        announcedMode = guessMode
         isVotingOpen = true
+        return true
+    }
+
+    /// Voting opened on the award in play and is closed again, not revealed. Its guesses are kept.
+    var isVotingStopped: Bool { predicting != nil && !isVotingOpen && announcedMode != nil }
+
+    /// Stops taking guesses without revealing; the guesses in are kept. Fails unless voting is open.
+    @discardableResult
+    mutating func stopVoting() -> Bool {
+        guard isVotingOpen else { return false }
+        isVotingOpen = false
+        isVotingRestarted = false
+        return true
+    }
+
+    /// Wipes the award in play's guesses and opens voting again, open or stopped; guesses sent before `date` don't
+    /// count. Fails before voting has ever opened (that's Open Voting).
+    @discardableResult
+    mutating func restartVoting(at date: Date = .now) -> Bool {
+        guard predicting != nil, announcedMode != nil else { return false }
+        heldVotes = [:]
+        acceptsGuessesFrom = date
+        announcedMode = guessMode
+        isVotingOpen = true
+        isVotingRestarted = true
+        reannouncements += 1
         return true
     }
 
@@ -447,7 +490,7 @@ nonisolated struct AwardShow: Sendable {
     /// Takes the award out of play without revealing; the tile goes back to not-yet-run and keeps its guesses for later.
     mutating func close() {
         guard let awardID = predicting else { return }
-        leftVotes[awardID] = Round(mode: guessMode, votes: openVotes)
+        leftVotes[awardID] = Round(mode: guessMode, votes: heldVotes, announcedMode: announcedMode)
         endRound()
     }
 
@@ -456,14 +499,15 @@ nonisolated struct AwardShow: Sendable {
     /// Bots, the host, and hidden people can't vote.
     @discardableResult
     mutating func receive(authorID: String, authorName: String? = nil, content: String, at date: Date) -> Bool {
-        guard isVotingOpen, authorID != hostID, !botIDs.contains(authorID), !hidden.contains(authorID) else { return false }
+        guard isVotingOpen, date >= acceptsGuessesFrom, authorID != hostID, !botIDs.contains(authorID), !hidden.contains(authorID)
+        else { return false }
         let guess: Guess? = switch guessMode {
         case .winner: candidate(in: content).map(Guess.person)
         case .number: Self.numberGuess(in: content).map(Guess.number)
         }
         guard let guess else { return false }
-        if let earlier = openVotes[authorID], earlier.at > date { return false }
-        openVotes[authorID] = Vote(guess: guess, at: date)
+        if let earlier = heldVotes[authorID], earlier.at > date { return false }
+        heldVotes[authorID] = Vote(guess: guess, at: date)
         if let authorName, names[authorID] == nil { names[authorID] = authorName }
         return true
     }
@@ -485,8 +529,21 @@ nonisolated struct AwardShow: Sendable {
     private mutating func endRound() {
         predicting = nil
         isVotingOpen = false
+        isVotingRestarted = false
         guessMode = .winner
-        openVotes = [:]
+        heldVotes = [:]
+        announcedMode = nil
+        acceptsGuessesFrom = .distantPast
+    }
+
+    /// The award in play's guesses that count: the ones of its current mode.
+    private var openVotes: [String: Vote] {
+        heldVotes.filter { vote in
+            switch guessMode {
+            case .winner: vote.value.guess.person != nil
+            case .number: vote.value.guess.number != nil
+            }
+        }
     }
 
     // MARK: Reading the state

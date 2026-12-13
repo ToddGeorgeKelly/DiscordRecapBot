@@ -71,13 +71,22 @@ nonisolated struct ShowSession: Sendable {
         isShowingChart = false
     }
 
-    /// Picks Winner or Number for the award in play, before its voting opens.
+    /// Picks Winner or Number for the award in play, while its voting isn't open.
     @discardableResult
     mutating func setGuessMode(_ mode: AwardShow.GuessMode) -> Bool { show.setGuessMode(mode) }
 
-    /// Starts taking guesses on the award in play; the announcement slide goes up now.
+    /// Starts taking guesses on the award in play; the announcement slide goes up now. After a stop it resumes,
+    /// keeping the guesses in (announced again only if the mode changed).
     @discardableResult
     mutating func openVoting() -> Bool { show.openVoting() }
+
+    /// Stops taking guesses without revealing; the guesses in are kept.
+    @discardableResult
+    mutating func stopVoting() -> Bool { show.stopVoting() }
+
+    /// Wipes the award in play's guesses and opens voting again; the announcement goes up again.
+    @discardableResult
+    mutating func restartVoting(at date: Date = .now) -> Bool { show.restartVoting(at: date) }
 
     /// Reveals the winner of the award on screen, if it's in play. Voting closes, open or not.
     mutating func reveal() {
@@ -222,6 +231,10 @@ nonisolated struct ShowSession: Sendable {
             guard let tile = currentTile else { return "The grid" }
             let title = "\(tile.award.emoji) \(tile.award.name)"
             switch tile.state {
+            case .predicting where show.isVotingStopped:
+                let kept = show.guessMode == .number ? show.numberGuesses.count : show.votes.count
+                let noun = show.guessMode == .number ? (kept == 1 ? "guess" : "guesses") : (kept == 1 ? "vote" : "votes")
+                return "\(title): voting stopped (\(kept) \(noun) kept)"
             case .predicting where !show.isVotingOpen:
                 return "\(title): voting not open yet"
             case .predicting where show.guessMode == .number:

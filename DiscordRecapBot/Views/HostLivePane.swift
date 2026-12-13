@@ -9,6 +9,7 @@ struct HostLivePane: View {
     @Binding var voterID: String?
     @Binding var pick: String
     @Binding var feedback: (text: String, matched: Bool)?
+    @State private var confirmingRestart = false
 
     var body: some View {
         if let poster = model.slidePosters[guildID], let post = poster.prompt {
@@ -147,10 +148,12 @@ struct HostLivePane: View {
         }
     }
 
-    /// Winner or Number, then Open Voting. The mode locks once voting opens (or while guesses from earlier are held).
+    /// Winner or Number, then Open Voting. While voting is open: Stop Voting (keeps the guesses, unlocks the mode) and
+    /// Restart Voting (wipes them and opens again). Stopped: Open Voting resumes, Restart Voting starts over.
     @ViewBuilder
     private func votingRow(_ tile: AwardShow.Tile) -> some View {
         let show = session.show
+        let hasOpened = show.isVotingOpen || show.isVotingStopped
         HStack(spacing: 10) {
             Picker("Guess", selection: Binding(get: { show.guessMode }, set: { mode in update { $0.setGuessMode(mode) } })) {
                 ForEach(AwardShow.GuessMode.allCases, id: \.self) { mode in
@@ -161,13 +164,29 @@ struct HostLivePane: View {
             .frame(maxWidth: 240)
             .disabled(!show.canChangeGuessMode)
             .help(show.canChangeGuessMode ? "Winner: chat names who wins (+1). Number: chat guesses the winner's number (3/2/1 for the closest)."
-                  : "The mode is locked once voting opens. Run Again starts over.")
-            Button(show.isVotingOpen ? "Voting Open" : "Open Voting", systemImage: show.isVotingOpen ? "checkmark.circle.fill" : "megaphone") {
-                update { $0.openVoting() }
+                  : "Stop Voting to change the mode.")
+            if show.isVotingOpen {
+                Button("Stop Voting", systemImage: "stop.circle") { update { $0.stopVoting() } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .help("Close voting without revealing. The guesses in are kept, and you can change the mode.")
+            } else {
+                Button(show.isVotingStopped ? "Reopen Voting" : "Open Voting", systemImage: "megaphone") {
+                    update { $0.openVoting() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .help(show.isVotingStopped ? "Take guesses again, keeping the ones in. Guesses of the other mode don't count." : "")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.green)
-            .disabled(show.isVotingOpen)
+            if hasOpened {
+                Button("Restart Voting", systemImage: "arrow.clockwise") { confirmingRestart = true }
+                    .help("Wipe this award's guesses and open voting again")
+                    .confirmationDialog("Restart voting on \(tile.award.name)?", isPresented: $confirmingRestart) {
+                        Button("Wipe Guesses and Restart", role: .destructive) { update { $0.restartVoting() } }
+                    } message: {
+                        Text("Every guess for this award is thrown away and voting opens again.")
+                    }
+            }
             Spacer()
         }
         .controlSize(.large)
@@ -269,7 +288,10 @@ struct HostLivePane: View {
                 Button("Add", action: submit)
                     .disabled(voterID == nil || pick.trimmingCharacters(in: .whitespaces).isEmpty || !session.show.isVotingOpen)
             }
-            if !session.show.isVotingOpen {
+            if session.show.isVotingStopped {
+                Label("Voting is stopped. Reopen Voting to take more guesses.", systemImage: "pause.circle")
+                    .foregroundStyle(.secondary)
+            } else if !session.show.isVotingOpen {
                 Label("Press Open Voting to start taking guesses.", systemImage: "lock")
                     .foregroundStyle(.secondary)
             }
@@ -360,7 +382,8 @@ struct HostLivePane: View {
                 Button("Open") { update { $0.select(tile.id) } }
                     .disabled(session.show.predicting != nil)
             case .predicting:
-                Text(session.show.isVotingOpen ? "Taking predictions" : "Voting not open").foregroundStyle(.orange)
+                Text(session.show.isVotingOpen ? "Taking predictions" : session.show.isVotingStopped ? "Voting stopped" : "Voting not open")
+                    .foregroundStyle(.orange)
                 Button("Show") { update { $0.select(tile.id) } }
             case .revealed:
                 if tile.mosts == nil {

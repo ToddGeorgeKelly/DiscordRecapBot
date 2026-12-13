@@ -574,17 +574,29 @@ private struct StageAward: View {
     private var predictions: some View {
         if !show.isVotingOpen {
             VStack(spacing: 18) {
-                Text("Voting opens soon")
+                Text(show.isVotingStopped ? "Voting is closed for now" : "Voting opens soon")
                     .font(.system(size: 56, weight: .bold))
                 Text(show.guessMode == .number ? "Get ready to guess a number" : "Get ready to call the winner")
                     .font(.system(size: 36))
                     .foregroundStyle(.white.opacity(0.6))
                 votesIn
             }
-        } else if show.guessMode == .number {
-            numberPrompt
         } else {
-            winnerPrompt
+            VStack(spacing: 18) {
+                if show.isVotingRestarted {
+                    Label("Voting is open again: fresh start, post your guess!", systemImage: "arrow.clockwise")
+                        .font(.system(size: 28, weight: .bold))
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 10)
+                        .background(.yellow.opacity(0.2), in: Capsule())
+                        .foregroundStyle(.yellow)
+                }
+                if show.guessMode == .number {
+                    numberPrompt
+                } else {
+                    winnerPrompt
+                }
+            }
         }
     }
 
@@ -2076,6 +2088,20 @@ extension Award.Column {
 
 #Preview("Voting opens soon") {
     StageContent(session: StagePreviewData.numberSession(open: false), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Voting stopped") {
+    var session = StagePreviewData.numberSession()
+    session.stopVoting()
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Voting restarted") {
+    var session = StagePreviewData.session(predicting: "yapper", voters: 0)
+    session.restartVoting()
+    return StageContent(session: session, serverName: "The Group Chat")
         .frame(width: 1920, height: 1080)
 }
 

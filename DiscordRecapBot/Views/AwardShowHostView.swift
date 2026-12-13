@@ -255,17 +255,29 @@ struct ScoringSettingsFields: View {
 }
 
 /// A show taking predictions on its first award.
-@MainActor private func previewModelMidShow() -> RecapModel {
+/// `voting` runs a change on it first, like opening or stopping its voting.
+@MainActor private func previewModelMidShow(voting: (inout ShowSession) -> Void = { _ in }) -> RecapModel {
     let model = RecapModel()
     let results = ServerResults(archive: LikesPreviewData.archive, omitted: [], nsfwOverride: nil)
     var session = ShowSession(show: results.makeShow(hostID: "alice"), haikus: results.haikus)
     if let id = session.show.tiles.first?.tiles.first?.id { session.select(id) }
+    voting(&session)
     model.shows["g"] = session
     return model
 }
 
 #Preview("Host page — mid-show Live") {
     AwardShowHostView(model: previewModelMidShow(), guildID: "g", serverName: "The Group Chat")
+        .frame(width: 680, height: 900)
+}
+
+#Preview("Host page — voting open") {
+    AwardShowHostView(model: previewModelMidShow { $0.openVoting() }, guildID: "g", serverName: "The Group Chat")
+        .frame(width: 680, height: 900)
+}
+
+#Preview("Host page — voting stopped") {
+    AwardShowHostView(model: previewModelMidShow { $0.openVoting(); $0.stopVoting() }, guildID: "g", serverName: "The Group Chat")
         .frame(width: 680, height: 900)
 }
 

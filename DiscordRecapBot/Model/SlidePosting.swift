@@ -32,7 +32,8 @@ nonisolated enum Slide: Hashable, Sendable {
         if let awardID = before.show.predicting, after.show.tile(awardID)?.state == .revealed {
             slides.append(.awardRevealed(awardID))
         }
-        if let awardID = after.show.votingAward, before.show.votingAward != awardID {
+        if let awardID = after.show.votingAward,
+           before.show.votingAward != awardID || before.show.reannouncements != after.show.reannouncements {
             slides.append(.awardOpened(awardID))
         }
         // A Server Mosts tile is never predicting: it's revealed the moment it's opened.
@@ -200,6 +201,8 @@ nonisolated struct SlideQueue: Sendable {
     private(set) var ready: [SlidePost] = []
     /// Slides already offered, so they aren't offered twice.
     private var offered: Set<Slide> = []
+    /// The show's `reannouncements` when each award's announcement was last offered. A change means it's due again.
+    private var announcedAt: [String: Int] = [:]
     private var nextID = 0
     /// Holds every post until the host resumes.
     var isPaused = false
@@ -212,6 +215,16 @@ nonisolated struct SlideQueue: Sendable {
 
     /// A slide just went up on stage. The setting decides whether it's dropped, posted, or asked about.
     mutating func add(_ slide: Slide, session: ShowSession, channelID: String, channelName: String, policy: PostingPolicy) {
+        if case .awardOpened(let id) = slide {
+            let round = session.show.reannouncements
+            if let last = announcedAt[id], last != round {
+                // Restarted, or reopened in another mode: a fresh announcement replaces any not yet sent.
+                offered.remove(slide)
+                waiting.removeAll { $0.slide == slide }
+                ready.removeAll { $0.slide == slide }
+            }
+            announcedAt[id] = round
+        }
         switch slide {
         case .awardOpened(let id) where offered.contains(.awardRevealed(id)):
             // Run again after its reveal: a fresh round.

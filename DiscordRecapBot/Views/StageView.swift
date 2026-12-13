@@ -464,7 +464,8 @@ private struct StageAward: View {
                         // The GIF beside the winner, smaller when several share the award.
                         let isShared = tile.winners.count > 1
                         HStack(spacing: 32) {
-                            StagePerson(entry: winner, size: isShared ? 110 : 140, nameSize: isShared ? 36 : 44, highlight: true)
+                            StagePerson(entry: winner, size: isShared ? 110 : 140, nameSize: isShared ? 36 : 44, highlight: true,
+                                        share: show.share(for: winner, on: tile))
                                 .frame(maxWidth: isShared ? 260 : 400)
                                 .fixedSize(horizontal: true, vertical: false)
                             StageGIF(ref: show.gif(for: winner, on: tile), width: isShared ? 300 : 440, height: isShared ? 169 : 248)
@@ -473,7 +474,7 @@ private struct StageAward: View {
                         }
                     } else {
                         let size: CGFloat = switch tile.winners.count { case 1: 200; case 2: 180; default: 140 }
-                        StagePerson(entry: winner, size: size, nameSize: 48, highlight: true)
+                        StagePerson(entry: winner, size: size, nameSize: 48, highlight: true, share: show.share(for: winner, on: tile))
                     }
                 }
             }
@@ -492,7 +493,8 @@ private struct StageAward: View {
                             if let message = show.likedMessage(for: entry, on: tile) {
                                 StageLikedRunnerUp(message: message, countLabel: show.likeCountLabel(message.likes))
                             } else {
-                                StagePerson(entry: entry, size: playsGIFs ? 64 : 90, nameSize: 24, highlight: false)
+                                StagePerson(entry: entry, size: playsGIFs ? 64 : 90, nameSize: 24, highlight: false,
+                                            share: show.share(for: entry, on: tile))
                             }
                             if playsGIFs {
                                 StageGIF(ref: show.gif(for: entry, on: tile), width: 220, height: 124)
@@ -1035,12 +1037,13 @@ struct FlowLayout: Layout {
     }
 }
 
-/// An avatar circle with a name and the board value under it.
+/// An avatar circle with a name and the board value under it, then their share of the server's total, if the award has one.
 private struct StagePerson: View {
     let entry: Leaderboard.Entry
     let size: CGFloat
     let nameSize: CGFloat
     let highlight: Bool
+    var share: ShareOfTotal.Share? = nil
 
     var body: some View {
         VStack(spacing: size * 0.08) {
@@ -1054,6 +1057,22 @@ private struct StagePerson: View {
                 .font(.system(size: nameSize * 0.6))
                 .foregroundStyle(.white.opacity(0.65))
                 .lineLimit(1)
+            if let share {
+                // Runners-up skip "out of": it's the same total as the winner's, right above them.
+                let percentSize = nameSize * (highlight ? 0.46 : 0.55)
+                VStack(spacing: 2) {
+                    Text(twemoji: share.percentText, size: percentSize)
+                        .font(.system(size: percentSize, weight: .semibold))
+                        .foregroundStyle(highlight ? .yellow.opacity(0.85) : .white.opacity(0.6))
+                    if highlight {
+                        Text(share.outOfText)
+                            .font(.system(size: nameSize * 0.32))
+                            .foregroundStyle(.white.opacity(0.38))
+                    }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            }
         }
         .frame(maxWidth: highlight ? 520 : 260)
     }
@@ -1363,7 +1382,8 @@ enum StagePreviewData {
                         })
         }
         var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
-                                                  serverMosts: mosts, gifs: gifs, mentioners: mentioners), haikus: [])
+                                                  serverMosts: mosts, gifs: gifs, mentioners: mentioners,
+                                                  shares: ShareOfTotal(boards: boards)), haikus: [])
         if let awardID {
             session.select(awardID)
             session.enterPrediction(voterID: "bob", text: "alice")

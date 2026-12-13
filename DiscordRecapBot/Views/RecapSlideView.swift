@@ -305,13 +305,26 @@ private struct RecapRankCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(twemoji: "\(rank.emoji) \(rank.title)", size: big ? 30 : 26)
                     .font(.system(size: big ? 30 : 26, weight: .semibold))
-                    .lineLimit(2)
+                    // A short card with a share has room for one line of title.
+                    .lineLimit(rank.share == nil || big ? 2 : 1)
                     .minimumScaleFactor(0.8)
                 Text(rank.value)
                     .font(.system(size: big ? 26 : 22))
                     .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                if let share = rank.share {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(twemoji: share.percentText, size: big ? 20 : 18)
+                            .font(.system(size: big ? 20 : 18, weight: .semibold))
+                            .foregroundStyle(Self.color(for: rank.rank).opacity(0.85))
+                        Text(share.outOfText)
+                            .font(.system(size: big ? 15 : 13))
+                            .foregroundStyle(.white.opacity(0.38))
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -346,16 +359,20 @@ enum RecapPreviewData {
             .init(id: "night_owl", emoji: "🦉", name: "Night Owl", sharedWith: ["Bob"]),
             .init(id: "duo", emoji: "💞", name: "Server Couple of the Year", sharedWith: ["Alice"]),
         ]
-        let ranks: [(String, String, Int, Int, String)] = [
-            ("🗣️", "Messages sent", 1, 42, "18,402"),
-            ("🦉", "Night owl", 1, 37, "3,911"),
-            ("⭐", "Reactions received", 2, 40, "6,207"),
-            ("💌", "Got @'d", 2, 41, "1,140"),
-            ("📼", "GIFs posted", 3, 30, "812"),
-            ("🔥", "Longest daily streak", 4, 42, "96 days"),
-            ("📜", "Average message length", 7, 28, "84.2 characters"),
+        // Emoji, title, rank, entrants, value, and the share's value, total, and phrase (nil for no share).
+        let ranks: [(String, String, Int, Int, String, (Double, Double, String)?)] = [
+            ("🗣️", "Messages sent", 1, 42, "18,402", (18_402, 108_250, "of all messages")),
+            ("🦉", "Night owl", 1, 37, "3,911", (3_911, 9_120, "of all late-night messages")),
+            ("⭐", "Reactions received", 2, 40, "6,207", (6_207, 51_880, "of all reactions")),
+            ("💌", "Got @'d", 2, 41, "1,140", (1_140, 12_519, "of all @mentions")),
+            ("📼", "GIFs posted", 3, 30, "812", (812, 7_402, "of all GIFs")),
+            ("🔥", "Longest daily streak", 4, 42, "96 days", nil),
+            ("📜", "Average message length", 7, 28, "84.2 characters", nil),
         ]
-        recap.ranks = ranks.map { .init(boardID: $0.1, emoji: $0.0, title: $0.1, rank: $0.2, entrants: $0.3, value: $0.4) }
+        recap.ranks = ranks.map { rank in
+            .init(boardID: rank.1, emoji: rank.0, title: rank.1, rank: rank.2, entrants: rank.3, value: rank.4,
+                  share: rank.5.map { ShareOfTotal.Share(value: $0.0, total: $0.1, phrase: $0.2) })
+        }
         recap.likedMessage = LikedMessage(
             id: "2", channelID: "general", authorID: "max", authorName: recap.name, timestamp: .now,
             quote: "I just want to say I love this server and every single one of you, even @Bob who keeps stealing my fries at lunch. Happy new year everyone, here's to another twelve months of chaos, memes, and the worst puns known to humankind 🎉",
@@ -368,7 +385,8 @@ enum RecapPreviewData {
     /// Someone quiet: no awards, no liked message, a couple of ranks.
     static let quiet: PersonalRecap = {
         var recap = PersonalRecap(userID: "dana", name: "Dana", serverName: "The Group Chat")
-        recap.ranks = [.init(boardID: "pins", emoji: "📌", title: "Messages pinned", rank: 3, entrants: 12, value: "2"),
+        recap.ranks = [.init(boardID: "pins", emoji: "📌", title: "Messages pinned", rank: 3, entrants: 12, value: "2",
+                             share: ShareOfTotal.Share(value: 2, total: 31, phrase: "of all pins")),
                        .init(boardID: "words", emoji: "📝", title: "Words typed", rank: 18, entrants: 40, value: "1,204")]
         recap.favorites = .init(emoji: "👍", emojiCount: 12)
         return recap
@@ -377,6 +395,31 @@ enum RecapPreviewData {
 
 #Preview("Recap slide") {
     RecapSlideView(recap: RecapPreviewData.full)
+        .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .frame(width: 1920, height: 1080)
+}
+
+extension RecapPreviewData {
+    /// The full sample recap with all 12 ranks, so the short cards have to fit a share.
+    static let twelveRanks: PersonalRecap = {
+        var recap = full
+        let more: [(String, String, Int, Int, String, Double, Double, String)] = [
+            ("📝", "Words typed", 4, 42, "201,550", 201_550, 1_402_300, "of all words"),
+            ("❓", "Asks Too Many Questions", 5, 39, "1,022", 1_022, 14_880, "of all questions"),
+            ("😂", "Laugh track", 5, 41, "2,310", 2_310, 19_004, "of all laughs"),
+            ("🔤", "Accidental pangrams", 6, 9, "1", 1, 14, "of all pangrams"),
+            ("😏", "Nice.", 8, 22, "3", 3, 2_410, "of all 69s and 420s"),
+        ]
+        recap.ranks += more.map { rank in
+            .init(boardID: rank.1, emoji: rank.0, title: rank.1, rank: rank.2, entrants: rank.3, value: rank.4,
+                  share: ShareOfTotal.Share(value: rank.5, total: rank.6, phrase: rank.7))
+        }
+        return recap
+    }()
+}
+
+#Preview("Recap slide, twelve ranks") {
+    RecapSlideView(recap: RecapPreviewData.twelveRanks)
         .environment(\.stageGIFs, StagePreviewData.gifCache)
         .frame(width: 1920, height: 1080)
 }

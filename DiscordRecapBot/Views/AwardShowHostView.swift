@@ -32,6 +32,8 @@ struct AwardShowHostView: View {
                             .frame(width: 320)
                         maxAwardsField
                             .frame(width: 320)
+                        rareSharesFields
+                            .frame(width: 320)
                         voteChannelPicker
                             .frame(width: 320)
                         postChannelPicker
@@ -78,6 +80,7 @@ struct AwardShowHostView: View {
                 hostPicker
                 maxAwardsField
                 cappedPeople(session)
+                rareSharesFields
                 voteChannelPicker
                 chatVotesStatus
                 postChannelPicker
@@ -177,6 +180,28 @@ struct AwardShowHostView: View {
                                  set: { model.setMaxAwardsPerPerson($0, guildID: guildID) }),
                   format: .number, prompt: Text("No limit"))
             .help("Someone who'd win more keeps the ones they lead most clearly; the rest go to the next person. The sidebar still shows the true winners.")
+    }
+
+    /// When rare awards (haikus, pangrams…) show "100% of all pangrams" on stage and on `!recap` slides. Applies right away.
+    @ViewBuilder private var rareSharesFields: some View {
+        let rule = model.rareShareRule(guildID: guildID)
+        Picker("Share of total on rare awards", selection: Binding(get: { rule.mode }, set: { mode in
+            var changed = rule
+            changed.mode = mode
+            model.setRareShareRule(changed, guildID: guildID)
+        })) {
+            ForEach(ShareOfTotal.RareRule.Mode.allCases, id: \.self) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+        .help("Rare awards like Accidental Poet or Nice. have small totals, so \"100% of all pangrams\" can mean just one. Other awards always show their share.")
+        if rule.mode == .atLeast {
+            Stepper("Total of at least \(rule.minimum)", value: Binding(get: { rule.minimum }, set: { minimum in
+                var changed = rule
+                changed.minimum = minimum
+                model.setRareShareRule(changed, guildID: guildID)
+            }), in: 2...1000)
+        }
     }
 
     /// Who the limit kicked in for when the show started.

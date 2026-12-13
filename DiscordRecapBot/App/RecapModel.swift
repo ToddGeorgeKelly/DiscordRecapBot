@@ -831,6 +831,12 @@ final class RecapModel {
                     for image in art.movingDownloads { _ = await AvatarCache.standard.file(for: image) }
                 }
             }
+            // The winners' server emoji for their emoji bubbles.
+            for winner in post.session.currentTile?.everyWinner ?? [] {
+                for case let custom? in avatars.emojiBubbles(for: winner).map(\.custom) {
+                    _ = await AvatarCache.standard.imageData(for: custom.cdnImage)
+                }
+            }
             // Certified Banger's pictures, in case the show-start download hasn't finished or failed.
             if post.session.currentTile?.award.boardID == MostLiked.boardID {
                 await avatars.likedImages?.prefetch(post.session.show.likedMessagesToPrefetch)
@@ -1117,7 +1123,8 @@ final class RecapModel {
     /// Who's who for avatar circles, banners, and frames in this server, and the pictures in its liked messages.
     func avatars(guildID: String) -> StageAvatars {
         StageAvatars(guildID: guildID, users: results[guildID]?.archive.users ?? [:], profiles: profiles, cache: .standard,
-                     pendingProfileIDs: pendingProfiles[guildID] ?? [], likedImages: likedImageCache())
+                     pendingProfileIDs: pendingProfiles[guildID] ?? [], likedImages: likedImageCache(),
+                     favorites: results[guildID]?.recapFavorites ?? [:])
     }
 
     /// Fetches the banners and profile colors of the server's members who don't have them yet (everyone, with

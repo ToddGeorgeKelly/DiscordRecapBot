@@ -126,6 +126,10 @@ private struct RecapHeader: View {
             AvatarCircle(userID: recap.userID, name: recap.name, colorID: recap.userID, size: 130)
                 .overlay { Circle().strokeBorder(.yellow, lineWidth: 6) }
                 .shadow(color: .yellow.opacity(0.4), radius: 20)
+                // Their top emoji in a chat bubble, always up on the slide.
+                .emojiBubbles(recap.emojiBubble.map { [$0] } ?? [], avatarSize: 130, hugsCorner: true)
+                .environment(\.showsEmojiBubbles, true)
+                .zIndex(1)
             VStack(alignment: .leading, spacing: 6) {
                 Text(twemoji: "\(recap.name)'s 2026", size: 68)
                     .font(.system(size: 68, weight: .heavy))
@@ -228,7 +232,7 @@ private struct RecapQuote: View {
 
 /// A favorite emoji: a server emoji's image from the avatar cache (read straight from disk in a snapshot), or Twemoji
 /// artwork. Shows the `:name:` text until a server emoji's image loads, and keeps it if there's no cache or the download fails.
-private struct RecapEmoji: View {
+struct RecapEmoji: View {
     let label: String
     let custom: CustomEmoji?
     let size: CGFloat

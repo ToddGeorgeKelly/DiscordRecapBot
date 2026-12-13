@@ -434,6 +434,8 @@ private struct StageAward: View {
     /// Bumped on each reveal (and each reset) so the reveal sequence restarts or cancels.
     @State private var revealRun = 0
     @State private var confettiStart: Date?
+    /// Whether the winners' emoji bubbles are up: for a few seconds after the winners pop up (see `EmojiBubble`).
+    @State private var bubblesUp = false
 
     /// The reveal's beats: a dimmed drumroll, the winners, the runners-up one by one, then who called it.
     private enum RevealPhase: Comparable {
@@ -473,6 +475,7 @@ private struct StageAward: View {
                 predictions
             } else if phase > .drumroll {
                 reveal
+                    .environment(\.showsEmojiBubbles, EmojiBubble.isShown(isSnapshot: isSnapshot, isPoppedUp: bubblesUp))
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
             }
             Spacer(minLength: 8)
@@ -527,6 +530,7 @@ private struct StageAward: View {
             if new != .revealed {
                 phase = .drumroll
                 confettiStart = nil
+                bubblesUp = false
             }
             if new != .revealed || old == .predicting { revealRun += 1 }
         }
@@ -551,22 +555,36 @@ private struct StageAward: View {
     /// Plays the reveal's beats in order. Throws when cancelled (the view left, or the award was run again).
     private func playReveal() async throws {
         try await Task.sleep(for: .seconds(1.3))
+        let clock = ContinuousClock()
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.6)) { phase = .guessers }
+            // The bubbles just appear and disappear.
+            bubblesUp = true
+            try await Task.sleep(for: .seconds(EmojiBubble.stageSeconds))
+            bubblesUp = false
             return
         }
         withAnimation(.spring(duration: 0.6, bounce: 0.45)) {
             phase = .winners
             confettiStart = .now
         }
-        try await Task.sleep(for: .seconds(0.9))
+        // The bubbles pop a beat after the winners land.
+        try await Task.sleep(for: .seconds(0.35))
+        withAnimation(.spring(duration: 0.45, bounce: 0.5)) { bubblesUp = true }
+        let bubblesDown = clock.now + .seconds(EmojiBubble.stageSeconds)
+        try await Task.sleep(for: .seconds(0.55))
         for index in 0..<runnerUpSteps {
             withAnimation(.spring(duration: 0.5, bounce: 0.25)) { phase = .runnersUp(index + 1) }
             try await Task.sleep(for: .seconds(0.3))
         }
         try await Task.sleep(for: .seconds(0.3))
         withAnimation(.easeOut(duration: 0.5)) { phase = .guessers }
-        try await Task.sleep(for: .seconds(Confetti.duration))
+        let confettiDone = clock.now + .seconds(Confetti.duration)
+        if bubblesDown < confettiDone {
+            try await Task.sleep(until: bubblesDown, clock: clock)
+        }
+        withAnimation(.easeOut(duration: 0.6)) { bubblesUp = false }
+        try await Task.sleep(until: confettiDone, clock: clock)
         confettiStart = nil
     }
 
@@ -1103,6 +1121,7 @@ private struct StageWinnerFaces: View {
     let winners: [Leaderboard.Entry]
     let size: CGFloat
     let nameSize: CGFloat
+    @Environment(\.stageAvatars) private var avatars
 
     var body: some View {
         let faceSize = winners.count > 1 ? size * 0.7 : size
@@ -1113,6 +1132,7 @@ private struct StageWinnerFaces: View {
                                  colorID: winner.id, size: faceSize)
                         .overlay { Circle().strokeBorder(.yellow, lineWidth: 6) }
                         .shadow(color: .yellow.opacity(0.5), radius: 24)
+                        .emojiBubbles(avatars.emojiBubbles(for: winner), avatarSize: faceSize)
                 }
             }
             Text(twemoji: winners.map(\.label).formatted(.list(type: .and)), size: nameSize)
@@ -1543,6 +1563,13 @@ struct StageAvatars {
     var pendingProfileIDs: Set<String> = []
     /// Pictures in liked messages. Nil in previews and tests: messages show their text.
     var likedImages: LikedImageCache?
+    /// Everyone's top emoji and GIF by user ID (`ServerResults.recapFavorites`), for the winners' emoji bubbles.
+    var favorites: [String: PersonalRecap.Favorites] = [:]
+
+    /// The emoji bubbles for a row's people: one for a lone winner, one each for a pair.
+    func emojiBubbles(for entry: Leaderboard.Entry) -> [EmojiBubble] {
+        EmojiBubble.bubbles(for: entry, favorites: favorites)
+    }
 
     /// True while their profile (banner and color) is still on its way, so their backdrop shows it's loading rather
     /// than a plain black fill. False once it arrives or fails, and for anyone the fetch isn't getting. Someone with
@@ -1750,12 +1777,15 @@ private struct StagePerson: View {
     var share: ShareOfTotal.Share? = nil
     /// Their per-message row, when the award is scored per message: a winner shows the big rate, a runner-up its short line.
     var rate: RateBoard.Row? = nil
+    @Environment(\.stageAvatars) private var avatars
 
     var body: some View {
         VStack(spacing: size * 0.08) {
             AvatarCircle(userID: entry.people.count == 1 ? entry.people[0] : nil, name: entry.label, colorID: entry.id, size: size)
                 .overlay { Circle().strokeBorder(highlight ? .yellow : .white.opacity(0.3), lineWidth: highlight ? 6 : 2) }
                 .shadow(color: highlight ? .yellow.opacity(0.5) : .clear, radius: 24)
+                .emojiBubbles(highlight ? avatars.emojiBubbles(for: entry) : [], avatarSize: size)
+                .zIndex(1)
             Text(twemoji: entry.label, size: nameSize)
                 .font(.system(size: nameSize, weight: highlight ? .heavy : .semibold))
                 .lineLimit(1)

@@ -1815,9 +1815,10 @@ extension StagePreviewData {
 extension StagePreviewData {
     /// A show scored `mode` at 100+ messages. Night Owl: Alice has the most late-night messages, Bob the best share of
     /// his. Early Bird: Alice sweeps both. Conversation Starter: Bob gets the most replies per message. Fred and Gina
-    /// guess before each reveal.
+    /// guess before each reveal. With a `spotlight`, Alice (who'd win nearly everything) loses the big spot on the
+    /// awards with a different per-message winner, Night Owl included.
     static func scoringSession(_ mode: ScoringSettings.Mode, revealing awardIDs: [String],
-                               mentioners: Mentioners = Mentioners()) -> ShowSession {
+                               mentioners: Mentioners = Mentioners(), spotlight: Int? = nil) -> ShowSession {
         let names = ["alice", "bob", "carl", "dana", "eve", "fred", "gina"]
         var users: [String: ArchivedUser] = [:]
         for name in names { users[name] = ArchivedUser(id: name, displayName: name.capitalized, isBot: false) }
@@ -1838,7 +1839,7 @@ extension StagePreviewData {
         }
         var session = ShowSession(show: AwardShow(boards: boards, afterHoursBoards: [], users: users, hidden: [], hostID: "",
                                                   mentioners: mentioners, shares: ShareOfTotal(boards: boards),
-                                                  scoring: ScoringSettings(mode: mode)),
+                                                  scoring: ScoringSettings(mode: mode, spotlight: spotlight)),
                                   haikus: [])
         for awardID in awardIDs {
             session.select(awardID)
@@ -1870,6 +1871,28 @@ extension StagePreviewData {
     StageContent(session: StagePreviewData.scoringSession(.both, revealing: ["night_owl"]), serverName: "The Group Chat")
         .environment(\.stageIsSnapshot, true)
         .frame(width: 1920, height: 1080)
+}
+
+#Preview("Both reveal, spotlight on per message") {
+    StageContent(session: StagePreviewData.scoringSession(.both, revealing: ["night_owl"], spotlight: 3), serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Both tiles, normal and spotlight") {
+    let normal = StagePreviewData.scoringSession(.both, revealing: ["night_owl"]).show.tile("night_owl")!
+    let swapped = StagePreviewData.scoringSession(.both, revealing: ["night_owl"], spotlight: 3).show.tile("night_owl")!
+    HStack(alignment: .top, spacing: 24) {
+        VStack(spacing: 8) {
+            Text("Normal: Σ first").foregroundStyle(.white.opacity(0.7))
+            StageTile(tile: normal, color: .indigo).frame(width: 300)
+        }
+        VStack(spacing: 8) {
+            Text("Spotlight: ÷ first").foregroundStyle(.white.opacity(0.7))
+            StageTile(tile: swapped, color: .indigo).frame(width: 300)
+        }
+    }
+    .padding(40)
+    .background(.black)
 }
 
 #Preview("Both reveal, sweep") {

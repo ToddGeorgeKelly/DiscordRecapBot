@@ -249,9 +249,9 @@ struct ShowSessionTests {
 
     @Test func finaleWithNoHaikusGoesStraightToTheScoreboard() {
         var session = votedSession()
-        #expect(session.hasFinale)
         session.startFinale()
         #expect(session.screen == .scoreboard)
+        #expect(!session.isWrapScreen)
         session.previous()
         #expect(session.screen == .scoreboard)
     }
@@ -260,7 +260,6 @@ struct ShowSessionTests {
         var session = session(haikus: [haiku("1"), haiku("2")])
         session.toggleHaiku("1")
         session.toggleHaiku("2")
-        #expect(session.hasFinale)
         #expect(!session.hasScoreboard)
         session.startFinale()
         session.advance()
@@ -278,13 +277,30 @@ struct ShowSessionTests {
         #expect(!session.hasScoreboard)
     }
 
-    @Test func withNoVotesAndNoHaikusThereIsNoFinale() {
+    @Test func withNoVotesAndNoHaikusTheFinaleEndsOnTheWrapScreen() {
         var session = session()
         session.selectAndOpenVoting("yapper")
-        #expect(!session.hasFinale)
         session.startFinale()
-        #expect(session.screen == .grid, "nothing to show, so the stage goes back to the grid")
+        #expect(session.screen == .scoreboard, "nothing to score, so the stage says \"That's a wrap!\"")
+        #expect(session.isWrapScreen)
+        #expect(session.isLastSlide)
         #expect(session.show.predicting == nil)
+        session.previous()
+        #expect(session.screen == .scoreboard)
+    }
+
+    @Test func theFinaleButtonSaysWhatItWillPlay() {
+        var session = session(haikus: [haiku("1"), haiku("2")])
+        #expect(session.finalePlan == "Ends the show on a “That's a wrap!” screen. Pick haikus below, or get votes on a revealed award, to show more.")
+        session.toggleHaiku("1")
+        #expect(session.finalePlan == "Plays 1 haiku, then ends the show.")
+        session.toggleHaiku("2")
+        #expect(session.finalePlan == "Plays 2 haikus, then ends the show.")
+
+        var voted = votedSession(haikus: [haiku("1")])
+        #expect(voted.finalePlan == "Shows the prediction scoreboard.")
+        voted.toggleHaiku("1")
+        #expect(voted.finalePlan == "Plays 1 haiku, then the prediction scoreboard.")
     }
 
     @Test func theScoreboardAndLastHaikuAreTheLastSlides() {
@@ -392,7 +408,6 @@ struct ShowSessionTests {
         session.selectAndOpenVoting("mosts-busiestDay")
         session.backToGrid()
         #expect(!session.hasScoreboard)
-        #expect(!session.hasFinale)
     }
 
     @Test func runningAServerMostsTileAgainOnItsScreenShowsItAgain() {

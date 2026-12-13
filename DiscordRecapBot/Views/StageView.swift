@@ -102,7 +102,11 @@ struct StageContent: View {
                 StageHaiku(haiku: haiku, number: index + 1, of: session.finaleHaikus.count)
             }
         case .scoreboard:
-            StageScoreboard(scores: session.show.scoreboard)
+            if session.isWrapScreen {
+                StageWrap(serverName: serverName)
+            } else {
+                StageScoreboard(scores: session.show.scoreboard)
+            }
         }
     }
 }
@@ -1867,6 +1871,28 @@ private struct StageHaiku: View {
     }
 }
 
+/// The finale's closing screen when there's no scoreboard: no picked haikus and nobody voted.
+private struct StageWrap: View {
+    let serverName: String
+
+    var body: some View {
+        VStack(spacing: 28) {
+            EmojiImage("🎬", size: 176)
+            Text("That's a wrap!")
+                .font(.system(size: 120, weight: .heavy))
+            VStack(spacing: 10) {
+                Text("Thanks for watching")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.white.opacity(0.7))
+                Text(twemoji: "\(serverName) Awards", size: 52)
+                    .font(.system(size: 52, weight: .bold))
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(96)
+    }
+}
+
 private struct StageScoreboard: View {
     let scores: [AwardShow.Score]
 
@@ -2035,6 +2061,14 @@ extension Award.Column {
 
 #Preview("Scoreboard") {
     var session = StagePreviewData.session(revealing: "yapper")
+    session.startFinale()
+    return StageContent(session: session, serverName: "The Group Chat")
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Finale: that's a wrap") {
+    // No haikus picked and nobody voted.
+    var session = StagePreviewData.session()
     session.startFinale()
     return StageContent(session: session, serverName: "The Group Chat")
         .frame(width: 1920, height: 1080)

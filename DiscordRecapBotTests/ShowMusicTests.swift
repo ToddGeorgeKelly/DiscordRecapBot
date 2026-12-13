@@ -58,6 +58,13 @@ struct ShowMusicTests {
         #expect(ShowMusic.section(for: session, standingBy: false) == .finale)
     }
 
+    @Test func theWrapScreenPlaysTheFinaleSong() {
+        var session = sessions.session()
+        session.startFinale()
+        #expect(session.isWrapScreen)
+        #expect(ShowMusic.section(for: session, standingBy: false) == .finale)
+    }
+
     @Test func standingByOverridesWhateverIsOnStage() {
         var session = sessions.session()
         session.selectAndOpenVoting("yapper")

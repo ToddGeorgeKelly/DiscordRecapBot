@@ -69,8 +69,7 @@ struct HostLivePane: View {
                 .disabled(session.currentTile.map { $0.state == .notRun } ?? true)
                 Spacer()
                 Button("Finale", systemImage: "flag.checkered") { update { $0.startFinale() } }
-                    .disabled(!session.hasFinale)
-                    .help(session.hasFinale ? "" : "Pick a haiku below. The scoreboard only appears once someone has voted on a revealed award.")
+                    .help(session.finalePlan)
             }
             .controlSize(.large)
             if let tile = session.currentTile, tile.state == .predicting {
@@ -367,7 +366,7 @@ struct HostLivePane: View {
             }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Picked haikus play one at a time, in the order you picked them, before the prediction scoreboard. If nobody voted, the show ends on the last haiku.")
+                Text("Picked haikus play one at a time, in the order you picked them, before the prediction scoreboard. If nobody voted, the show ends on the last haiku, and with no haikus either, on a “That's a wrap!” screen.")
                 Text("On the stage: click a tile to open it · right-click a revealed tile to run it again · Space reveals or moves on · Esc back to the grid · ← → step the finale · ⌘↩ reveals from here.")
             }
         }

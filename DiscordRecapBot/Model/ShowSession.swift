@@ -198,8 +198,22 @@ nonisolated struct ShowSession: Sendable {
     /// Whether anyone voted on a revealed award. With no votes the whole show, the finale skips the empty scoreboard.
     var hasScoreboard: Bool { !show.scoreboard.isEmpty }
 
-    /// Whether the finale has anything to show: a picked haiku or the scoreboard.
-    var hasFinale: Bool { !finaleHaikus.isEmpty || hasScoreboard }
+    /// Whether the scoreboard screen is up with nothing to score, so the stage shows "That's a wrap!" instead.
+    /// Only reached by starting a finale with no picked haikus and no votes; it isn't posted as a slide.
+    var isWrapScreen: Bool { screen == .scoreboard && !hasScoreboard }
+
+    /// What the host's Finale button will play, for its help text.
+    var finalePlan: String {
+        let count = finaleHaikus.count
+        let haikus = "Plays \(count) \(count == 1 ? "haiku" : "haikus")"
+        switch (count > 0, hasScoreboard) {
+        case (true, true): return "\(haikus), then the prediction scoreboard."
+        case (true, false): return "\(haikus), then ends the show."
+        case (false, true): return "Shows the prediction scoreboard."
+        case (false, false):
+            return "Ends the show on a “That's a wrap!” screen. Pick haikus below, or get votes on a revealed award, to show more."
+        }
+    }
 
     /// Whether the stage is on the finale's last slide, so there's no Next.
     var isLastSlide: Bool {
@@ -210,15 +224,11 @@ nonisolated struct ShowSession: Sendable {
         }
     }
 
-    /// The first haiku slide, or straight to the scoreboard when none are picked.
-    /// With nothing to show, votes close and the stage stays on the grid.
+    /// Closes votes and starts the finale: the first haiku slide, or the scoreboard when none are picked.
+    /// With no haikus and no votes, the scoreboard screen shows "That's a wrap!" instead of an empty table.
     mutating func startFinale() {
         show.close()
-        if !finaleHaikus.isEmpty {
-            screen = .haiku(0)
-        } else {
-            screen = hasScoreboard ? .scoreboard : .grid
-        }
+        screen = finaleHaikus.isEmpty ? .scoreboard : .haiku(0)
     }
 
     // MARK: Status
@@ -247,7 +257,7 @@ nonisolated struct ShowSession: Sendable {
             case .notRun: return title
             }
         case .haiku(let index): return "Finale: haiku \(index + 1) of \(finaleHaikus.count)"
-        case .scoreboard: return "Finale: scoreboard"
+        case .scoreboard: return isWrapScreen ? "Finale: that's a wrap" : "Finale: scoreboard"
         }
     }
 }

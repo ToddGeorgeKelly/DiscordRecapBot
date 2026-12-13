@@ -46,7 +46,7 @@ nonisolated enum Slide: Hashable, Sendable {
         if after.screen != before.screen {
             if let haiku = after.currentHaiku {
                 slides.append(.haiku(haiku.id))
-            } else if after.screen == .scoreboard {
+            } else if after.screen == .scoreboard, !after.isWrapScreen {
                 slides.append(.scoreboard)
             }
         }

@@ -98,7 +98,8 @@ struct SlidePostingTests {
         #expect(slides(&session) { $0.advance() } == [])
 
         var empty = self.session()
-        #expect(slides(&empty) { $0.startFinale() } == [])
+        #expect(slides(&empty) { $0.startFinale() } == [], "the wrap screen isn't posted")
+        #expect(empty.isWrapScreen)
     }
 
     @Test func postsDescribeTheirSlide() {

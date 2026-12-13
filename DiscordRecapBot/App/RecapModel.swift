@@ -1012,6 +1012,8 @@ final class RecapModel {
                 let loaded = try await ServerResults.load(guildID: guildID, from: store)
                 guard loads.finish(ticket, guildID: guildID) else { return }
                 results[guildID] = loaded?.catchingUp(with: store)
+                // Picks up members a fetch never reached (the app quit mid-fetch); a no-op when everyone's saved.
+                if let loaded { fetchProfiles(for: loaded.archive) }
             } catch {
                 guard loads.finish(ticket, guildID: guildID) else { return }
                 errorMessage = "Couldn't read the saved scan: \(error.localizedDescription)"

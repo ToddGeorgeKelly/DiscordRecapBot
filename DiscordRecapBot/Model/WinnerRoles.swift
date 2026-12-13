@@ -12,6 +12,8 @@ nonisolated struct WinnerRoleSettings: Codable, Equatable, Sendable {
     /// Award ID → the Discord role ID used for it.
     var roleIDs: [String: String] = [:]
     var sharedRoleID: String?
+    /// Award ID → the host's role title. Missing or blank uses the award's default title.
+    var roleTitles: [String: String] = [:]
 
     static let defaultSharedRoleName = "Award Winner"
 
@@ -25,6 +27,13 @@ nonisolated struct WinnerRoleSettings: Codable, Equatable, Sendable {
         includesAfterHours = try container.decodeIfPresent(Bool.self, forKey: .includesAfterHours) ?? false
         roleIDs = try container.decodeIfPresent([String: String].self, forKey: .roleIDs) ?? [:]
         sharedRoleID = try container.decodeIfPresent(String.self, forKey: .sharedRoleID)
+        roleTitles = try container.decodeIfPresent([String: String].self, forKey: .roleTitles) ?? [:]
+    }
+
+    /// The Discord role name for an award: the host's title, else its default. Trimmed and kept to Discord's limit.
+    func roleTitle(for award: Award) -> String {
+        let custom = (roleTitles[award.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return WinnerRoles.clamped(custom.isEmpty ? WinnerRoles.defaultTitle(for: award) : custom)
     }
 
     /// The shared role's name, trimmed; the default when blank.
@@ -37,24 +46,68 @@ nonisolated struct WinnerRoleSettings: Codable, Equatable, Sendable {
 /// Planning the winner roles: which role an award uses, who gains or loses it at a reveal, and whether the bot can do it.
 nonisolated enum WinnerRoles {
 
-    /// "Certified Yapper of the Year". No year, so the same role comes back every year. Names already ending in
-    /// "of the Year" (like Server Couple of the Year) aren't doubled.
-    static func roleName(for award: Award) -> String {
-        let name = award.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.lowercased().hasSuffix("of the year") { return name }
-        return "\(name) of the Year"
+    /// Each built-in award's own role title. Standalone and never "of the Year", so the same role comes back every year.
+    static let defaultTitles: [String: String] = [
+        "yapper": "Mother Yapper", "novelist": "Fanfic Author", "few_words": "Short Kween", "night_owl": "3 AM Gremlin",
+        "early_bird": "Beat Before Breakfast", "hard_at_work": "Slaying on the Clock", "weekend": "Weekend Raid Boss",
+        "crowd_pleaser": "Fan Favorite", "most_liked": "Ate, No Crumbs", "hit_rate": "Crit Machine",
+        "tough_crowd": "Tough Crowd Survivor", "meme_lord": "Meme Mother", "gif": "GIF Dealer", "links": "Hero of Hyperlinks",
+        "caps": "LOUD AND PROUD", "questions": "Asking for a Friend", "laughs": "Literally Deceased", "emojis": "Emoji Fairy",
+        "editor": "Save Scummer", "pins": "Iconic", "pinger": "Notification Nightmare", "most_wanted": "The It Girl",
+        "starter": "Quest Giver", "monologue": "TED Talk Mother", "killer": "Total Party Wipe", "reviver": "Battle Rez",
+        "streak": "Chronically Online", "tourist": "100% Map Completion", "main_character": "Main Character Energy",
+        "ghost": "Invisible Mode", "accidental_poet": "Haiku Hunty", "pangram": "A to Z Slay", "palindrome": "Mirror Mirror",
+        "keyboard_smash": "asdfghjkl Champion", "nice": "Nice.", "make_a_wish": "Fairy Godparent",
+        "talking_to_myself": "Solo Queue", "trendsetter": "Trend Mother", "emoji_trendsetter": "Patient Zero",
+        "duo": "Duo Queue", "jinx": "Sharing One Brain Cell",
+        // 🔞 After Hours
+        "thirstiest": "Parched", "down_bad": "Down Bad Paparazzi", "nsfw_crowd_pleaser": "Too Hot for TV",
+        "after_dark": "Midnight Menace", "no_shame": "Shameless", "silent_witness": "Watching Respectfully",
+        "enabler": "Hype Bottom", "eggplant": "Eggplant Enthusiast", "peach": "Cake Inspector", "splash": "Splash Zone",
+    ]
+
+    /// A built-in award's title; a custom award's own name as-is.
+    static func defaultTitle(for award: Award) -> String {
+        defaultTitles[award.id] ?? award.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Discord role names are at most 100 characters (counted as code points, so long emoji count more).
+    static let maxRoleNameLength = 100
+
+    /// Cuts a name to Discord's limit without splitting a character.
+    static func clamped(_ name: String) -> String {
+        var result = ""
+        var scalars = 0
+        for character in name {
+            scalars += character.unicodeScalars.count
+            if scalars > maxRoleNameLength { break }
+            result.append(character)
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     enum Resolution: Equatable, Sendable {
         case existing(String)
+        /// The saved role still exists under another name (like last year's "… of the Year"): rename it, keep its ID.
+        case rename(String, to: String)
         case create(String)
+
+        /// The role already on Discord, if there is one.
+        var roleID: String? {
+            switch self {
+            case .existing(let id), .rename(let id, _): id
+            case .create: nil
+            }
+        }
     }
 
-    /// The saved role if it still exists, else a role with the same name (any case), else a new one.
-    /// Bot and integration roles can't be given, so they never match.
+    /// The saved role if it still exists (renamed when its name isn't `name`), else a role with the same name
+    /// (any case), else a new one. Bot and integration roles can't be given, so they never match.
     static func resolve(name: String, storedID: String?, in roles: [DiscordRole]) -> Resolution {
         let givable = roles.filter { !$0.managed }
-        if let storedID, givable.contains(where: { $0.id == storedID }) { return .existing(storedID) }
+        if let storedID, let stored = givable.first(where: { $0.id == storedID }) {
+            return stored.name == name ? .existing(storedID) : .rename(storedID, to: name)
+        }
         let wanted = name.lowercased()
         if let match = givable.filter({ $0.name.lowercased() == wanted }).min(by: { $0.position < $1.position }) {
             return .existing(match.id)

@@ -18,7 +18,7 @@ struct WinnerRoleGiverTests {
     static let rolesJSON: [[String: Any]] = [
         ["id": "g1", "name": "@everyone", "color": 0, "position": 0, "managed": false, "permissions": "0"],
         ["id": "r-bot", "name": "RecapBot", "color": 0, "position": 5, "managed": true, "permissions": String(1 << 28)],
-        ["id": "r-old", "name": "Certified Yapper of the Year", "color": 0, "position": 2, "managed": false, "permissions": "0"],
+        ["id": "r-old", "name": "Mother Yapper", "color": 0, "position": 2, "managed": false, "permissions": "0"],
     ]
 
     static let membersJSON: [[String: Any]] = [
@@ -35,6 +35,10 @@ struct WinnerRoleGiverTests {
             switch (request.httpMethod ?? "GET", path) {
             case ("GET", "/api/v10/guilds/g1/roles"): return .init(body: roles)
             case ("GET", "/api/v10/guilds/g1/members"): return .init(body: Self.membersJSON)
+            case ("PATCH", let path) where path.hasPrefix("/api/v10/guilds/g1/roles/"):
+                let id = String(path.split(separator: "/").last!)
+                let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+                return .init(body: ["id": id, "name": body?["name"] ?? "", "color": 0, "position": 2, "managed": false, "permissions": "0"])
             case ("POST", "/api/v10/guilds/g1/roles"):
                 return .init(body: ["id": "r-new", "name": "Award Winner", "color": 0, "position": 1, "managed": false, "permissions": "0"])
             case ("GET", "/api/v10/users/@me"): return .init(body: ["id": "botuser", "username": "RecapBot", "bot": true])
@@ -84,7 +88,67 @@ struct WinnerRoleGiverTests {
         #expect(body?["mentionable"] as? Bool == false)
     }
 
+    @Test func clientRenamesARole() async throws {
+        let transport = server()
+        let client = DiscordClient(token: "t", transport: transport, sleep: SleepRecorder().sleep)
+
+        let role = try await client.renameRole(guildID: "g1", roleID: "r-old", name: "Mother Yapper")
+
+        #expect(role.name == "Mother Yapper")
+        let rename = transport.requests.last!
+        #expect(rename.httpMethod == "PATCH")
+        #expect(rename.url!.path == "/api/v10/guilds/g1/roles/r-old")
+        let body = try JSONSerialization.jsonObject(with: rename.httpBody ?? Data()) as? [String: Any]
+        #expect(body?.keys.sorted() == ["name"])
+        #expect(body?["name"] as? String == "Mother Yapper")
+    }
+
     // MARK: Giving roles
+
+    @Test func revealRenamesLastYearsRoleInsteadOfMakingANewOne() async {
+        var roles = Self.rolesJSON
+        roles[2]["name"] = "Certified Yapper of the Year"
+        let transport = server(roles: roles)
+        let box = on { $0.roleIDs["yapper"] = "r-old" }
+        let giver = giver(transport, box)
+
+        giver.give([.init(award: yapper, winners: ["alice"])])
+        await giver.drain()
+
+        #expect(!transport.requests.contains { $0.httpMethod == "POST" })
+        let patches = transport.requests.filter { $0.httpMethod == "PATCH" }
+        #expect(patches.map { $0.url!.path } == ["/api/v10/guilds/g1/roles/r-old"])
+        #expect(roleCalls(transport) == ["PUT alice r-old", "DELETE bob r-old"])
+        #expect(box.settings.roleIDs["yapper"] == "r-old")
+        #expect(giver.entries.contains { $0.text.contains("Renamed") && $0.text.contains("Mother Yapper") })
+        #expect(giver.problems.isEmpty)
+    }
+
+    @Test func aFailedRenameIsLoggedAndTheRoleIsStillGiven() async {
+        var roles = Self.rolesJSON
+        roles[2]["name"] = "Certified Yapper of the Year"
+        let transport = server(roles: roles, failing: ["/api/v10/guilds/g1/roles/r-old"])
+        let giver = giver(transport, on { $0.roleIDs["yapper"] = "r-old" })
+
+        giver.give([.init(award: yapper, winners: ["alice"])])
+        await giver.drain()
+
+        #expect(roleCalls(transport) == ["PUT alice r-old", "DELETE bob r-old"])
+        #expect(giver.problems.count == 1)
+        #expect(giver.problems.first?.text.contains("rename") == true)
+    }
+
+    @Test func theHostsTitleIsUsedForANewRole() async {
+        let transport = server(roles: [Self.rolesJSON[0], Self.rolesJSON[1]])
+        let giver = giver(transport, on { $0.roleTitles["yapper"] = "Chatterbox" })
+
+        giver.give([.init(award: yapper, winners: ["alice"])])
+        await giver.drain()
+
+        let body = transport.requests.first { $0.httpMethod == "POST" }.flatMap { $0.httpBody }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        #expect(body?["name"] as? String == "Chatterbox")
+    }
 
     @Test func revealMovesTheExistingRoleFoundByName() async {
         let transport = server()
@@ -112,7 +176,7 @@ struct WinnerRoleGiverTests {
         #expect(roleCalls(transport) == ["PUT alice r-new"])
         let body = transport.requests.first { $0.httpMethod == "POST" }.flatMap { $0.httpBody }
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        #expect(body?["name"] as? String == "Certified Yapper of the Year")
+        #expect(body?["name"] as? String == "Mother Yapper")
     }
 
     @Test func rerunWithAnotherWinnerMovesItBack() async {
@@ -176,6 +240,17 @@ struct WinnerRoleGiverTests {
         roles[2]["position"] = 7
         let client = DiscordClient(token: "t", transport: server(roles: roles), sleep: SleepRecorder().sleep)
         let problem = try await WinnerRoleGiver.check(guildID: "g1", client: client, settings: WinnerRoleSettings(), awards: [yapper])
+        #expect(problem == .botRoleTooLow(botRole: "RecapBot", above: ["Mother Yapper"]))
+    }
+
+    @Test func checkCountsAStoredRoleThatWillBeRenamed() async throws {
+        var roles = Self.rolesJSON
+        roles[2]["name"] = "Certified Yapper of the Year"
+        roles[2]["position"] = 7
+        let client = DiscordClient(token: "t", transport: server(roles: roles), sleep: SleepRecorder().sleep)
+        var settings = WinnerRoleSettings()
+        settings.roleIDs["yapper"] = "r-old"
+        let problem = try await WinnerRoleGiver.check(guildID: "g1", client: client, settings: settings, awards: [yapper])
         #expect(problem == .botRoleTooLow(botRole: "RecapBot", above: ["Certified Yapper of the Year"]))
     }
 

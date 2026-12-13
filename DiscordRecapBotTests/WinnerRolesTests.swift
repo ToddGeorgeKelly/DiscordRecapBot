@@ -56,14 +56,55 @@ struct WinnerRolesTests {
 
     // MARK: Names
 
-    @Test func roleNameIsTheAwardNameOfTheYear() {
-        let yapper = Award.all.first { $0.id == "yapper" }!
-        #expect(WinnerRoles.roleName(for: yapper) == "Certified Yapper of the Year")
+    let yapper = Award.all.first { $0.id == "yapper" }!
+
+    @Test func everyBuiltInAwardHasItsOwnStandaloneTitle() {
+        let titles = (Award.all + Award.afterHours).map { WinnerRoleSettings().roleTitle(for: $0) }
+        for (award, title) in zip(Award.all + Award.afterHours, titles) {
+            #expect(!title.trimmingCharacters(in: .whitespaces).isEmpty, "\(award.id) has no title")
+            #expect(!title.lowercased().contains("of the year"), "\(award.id): \(title)")
+            #expect(WinnerRoles.defaultTitles[award.id] != nil, "\(award.id) falls back to its name")
+        }
+        #expect(Set(titles).count == titles.count)
     }
 
-    @Test func roleNameDoesNotRepeatOfTheYear() {
-        let duo = Award.all.first { $0.id == "duo" }!
-        #expect(WinnerRoles.roleName(for: duo) == "Server Couple of the Year")
+    @Test func defaultTitlesAreTheFunnyOnes() {
+        let settings = WinnerRoleSettings()
+        func title(_ id: String) -> String { settings.roleTitle(for: (Award.all + Award.afterHours).first { $0.id == id }!) }
+        #expect(title("yapper") == "Mother Yapper")
+        #expect(title("killer") == "Total Party Wipe")
+        #expect(title("duo") == "Duo Queue")
+        #expect(title("enabler") == "Hype Bottom")
+        #expect(title("splash") == "Splash Zone")
+    }
+
+    @Test func customAwardsDefaultToTheirNameAsIs() {
+        let custom = Award(id: "custom-1", emoji: "🐸", name: "  Frog Fan  ", goesTo: "", boardID: "custom-1")
+        #expect(WinnerRoleSettings().roleTitle(for: custom) == "Frog Fan")
+    }
+
+    @Test func theHostsTitleWinsTrimmedAndBlankMeansDefault() {
+        var settings = WinnerRoleSettings()
+        settings.roleTitles["yapper"] = "  Chatterbox  "
+        #expect(settings.roleTitle(for: yapper) == "Chatterbox")
+        settings.roleTitles["yapper"] = "   "
+        #expect(settings.roleTitle(for: yapper) == "Mother Yapper")
+    }
+
+    @Test func titlesAreClampedToDiscordsHundredCharacters() {
+        var settings = WinnerRoleSettings()
+        settings.roleTitles["yapper"] = String(repeating: "a", count: 150)
+        #expect(settings.roleTitle(for: yapper).count == 100)
+        settings.roleTitles["yapper"] = String(repeating: "👍🏽", count: 60)
+        #expect(settings.roleTitle(for: yapper).unicodeScalars.count <= 100)
+    }
+
+    @Test func oldSavedSettingsWithoutTitlesStillLoad() throws {
+        let json = #"{"givesRoles":true,"roleIDs":{"yapper":"r1"}}"#
+        let settings = try JSONDecoder().decode(WinnerRoleSettings.self, from: Data(json.utf8))
+        #expect(settings.givesRoles)
+        #expect(settings.roleIDs == ["yapper": "r1"])
+        #expect(settings.roleTitles.isEmpty)
     }
 
     @Test func settingsDefaultToOffWithAnAwardWinnerSharedRole() {
@@ -82,6 +123,7 @@ struct WinnerRolesTests {
         settings.sharedRoleName = "Legend"
         settings.roleIDs = ["yapper": "r1"]
         settings.sharedRoleID = "r2"
+        settings.roleTitles = ["yapper": "Chatterbox"]
 
         try store.saveWinnerRoleSettings(settings, guildID: "g1")
 
@@ -91,9 +133,15 @@ struct WinnerRolesTests {
 
     // MARK: Finding the role
 
-    @Test func reusesTheStoredRoleWhenItStillExists() {
-        let roles = [role("r1", "Certified Yapper of the Year"), role("r2", "Renamed by a mod")]
-        #expect(WinnerRoles.resolve(name: "Certified Yapper of the Year", storedID: "r2", in: roles) == .existing("r2"))
+    @Test func reusesTheStoredRoleWhenItStillHasTheWantedName() {
+        let roles = [role("r1", "Mother Yapper"), role("r2", "Mother Yapper")]
+        #expect(WinnerRoles.resolve(name: "Mother Yapper", storedID: "r2", in: roles) == .existing("r2"))
+    }
+
+    @Test func renamesTheStoredRoleWhenItsNameIsOld() {
+        // Made in an earlier year as "Certified Yapper of the Year"; the award's title is now Mother Yapper.
+        let roles = [role("r1", "Certified Yapper of the Year")]
+        #expect(WinnerRoles.resolve(name: "Mother Yapper", storedID: "r1", in: roles) == .rename("r1", to: "Mother Yapper"))
     }
 
     @Test func fallsBackToARoleWithTheSameName() {

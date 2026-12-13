@@ -67,7 +67,7 @@ final class WinnerRoleGiver {
     private func handle(_ reveal: WinnerRoles.Reveal) async {
         var settings = settings()
         guard settings.givesRoles else { return }
-        let roleName = WinnerRoles.roleName(for: reveal.award)
+        let roleName = settings.roleTitle(for: reveal.award)
         guard let roles = await loadRoles() else { return }
 
         guard let roleID = await role(named: roleName, storedID: settings.roleIDs[reveal.award.id], in: roles) else { return }
@@ -140,6 +140,17 @@ final class WinnerRoleGiver {
         switch WinnerRoles.resolve(name: roleName, storedID: storedID, in: roles) {
         case .existing(let id):
             return id
+        case .rename(let id, let roleName):
+            let oldName = roles.first { $0.id == id }?.name ?? "the old role"
+            do {
+                let renamed = try await client.renameRole(guildID: guildID, roleID: id, name: roleName)
+                self.roles = (self.roles ?? roles).map { $0.id == id ? renamed : $0 }
+                log("Renamed \(oldName) to \(roleName)", isProblem: false)
+            } catch {
+                log("Couldn't rename \(oldName) to \(roleName), so it was given under its old name — \(Self.problem(error))",
+                    isProblem: true)
+            }
+            return id
         case .create(let roleName):
             do {
                 let role = try await client.createRole(guildID: guildID, name: roleName)
@@ -182,13 +193,12 @@ final class WinnerRoleGiver {
         let roles = try await client.roles(guildID: guildID)
         var targets: Set<String> = []
         for award in awards {
-            if case .existing(let id) = WinnerRoles.resolve(name: WinnerRoles.roleName(for: award), storedID: settings.roleIDs[award.id],
-                                                            in: roles) {
+            if let id = WinnerRoles.resolve(name: settings.roleTitle(for: award), storedID: settings.roleIDs[award.id], in: roles).roleID {
                 targets.insert(id)
             }
         }
         if settings.givesSharedRole,
-           case .existing(let id) = WinnerRoles.resolve(name: settings.trimmedSharedRoleName, storedID: settings.sharedRoleID, in: roles) {
+           let id = WinnerRoles.resolve(name: settings.trimmedSharedRoleName, storedID: settings.sharedRoleID, in: roles).roleID {
             targets.insert(id)
         }
         return WinnerRoles.problem(guildID: guildID, botRoleIDs: member.roles ?? [], roles: roles, targetRoleIDs: targets)

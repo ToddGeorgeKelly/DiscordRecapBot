@@ -108,6 +108,17 @@ nonisolated final class DiscordClient: Sendable {
         return try await send(request, path: path, retryingFailures: false)
     }
 
+    /// Renames a role, keeping everything else about it (and who holds it).
+    func renameRole(guildID: String, roleID: String, name: String) async throws -> DiscordRole {
+        let path = "guilds/\(guildID)/roles/\(roleID)"
+        var request = request(path)
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Awards show winner role", forHTTPHeaderField: "X-Audit-Log-Reason")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["name": name])
+        return try await send(request, path: path)
+    }
+
     /// Gives a member a role. Doing it twice is harmless.
     func addRole(guildID: String, userID: String, roleID: String) async throws {
         try await changeRole("PUT", guildID: guildID, userID: userID, roleID: roleID)

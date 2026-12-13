@@ -243,7 +243,7 @@ private struct RecapFavorites: View {
                 VStack(spacing: 10) {
                     RecapSectionLabel("TOP GIF")
                     gifTile(gif)
-                    Text("\(gif.label) · \(times(favorites.gifCount))")
+                    Text("\(gif.label) · \(favorites.gifDetail)")
                         .font(.system(size: 22))
                         .foregroundStyle(.white.opacity(0.7))
                         .lineLimit(1)

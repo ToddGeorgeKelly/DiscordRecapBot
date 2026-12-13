@@ -57,6 +57,17 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
         /// Every GIF tied with `gif` for most posted, first posted first (the default favorite leads). Empty without a tie,
         /// and when the tied GIFs were each posted only once.
         var tiedGIFs: [GIFRef] = []
+        /// When they never posted a GIF twice, the reactions on the one picked as their "crowd favorite" (most reacted).
+        /// Nil otherwise, including when nobody reacted to any of their GIFs (then the most recent one is shown).
+        var gifReactions: Int?
+
+        /// What the slide says under the GIF: "2 times", or "Crowd favorite · 5 reactions".
+        var gifDetail: String {
+            if let gifReactions {
+                return "Crowd favorite · \(gifReactions.formatted()) \(gifReactions == 1 ? "reaction" : "reactions")"
+            }
+            return "\(gifCount.formatted()) \(gifCount == 1 ? "time" : "times")"
+        }
 
         /// Whether the host can pick between several equally posted GIFs.
         var hasGIFTie: Bool { tiedGIFs.count > 1 }
@@ -208,11 +219,13 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
     /// Everyone's favorite emoji and GIF, by user ID, from messages outside `excludedChannels`. Bots are left out.
     /// Emoji: each message it's typed in, plus each reaction they added with it (when the scan read reactors).
     /// Ties go to the emoji's key. GIF: most posts, then the one they posted first, then by key; GIFs tied on posts are
-    /// listed in `tiedGIFs` so the host can pick (see `ServerResults.gifPicks`).
+    /// listed in `tiedGIFs` so the host can pick (see `ServerResults.gifPicks`). Someone who never posted a GIF twice
+    /// gets their most reacted one instead (see `Favorites.gifReactions`).
     static func favorites(in archive: ServerArchive, excludingChannels excluded: Set<String>) -> [String: Favorites] {
         func isHuman(_ id: String) -> Bool { archive.users[id]?.isBot != true }
         var emoji: [String: [String: (label: String, count: Int)]] = [:]
-        var gifs: [String: [String: (gif: ServerMosts.FoundGIF, count: Int, first: Date, sources: [GIFSource])]] = [:]
+        var gifs: [String: [String: (gif: ServerMosts.FoundGIF, count: Int, first: Date, last: Date, reactions: Int,
+                                     sources: [GIFSource])]] = [:]
 
         for message in archive.messages where !excluded.contains(message.channelID) {
             for reaction in message.reactions {
@@ -228,8 +241,10 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
                 emoji[author, default: [:]][key, default: (label, 0)].count += 1
             }
             for gif in ServerMosts.gifs(in: message) {
-                var tally = gifs[author, default: [:]][gif.key] ?? (gif, 0, message.timestamp, [])
+                var tally = gifs[author, default: [:]][gif.key] ?? (gif, 0, message.timestamp, message.timestamp, 0, [])
                 tally.count += 1
+                tally.reactions += message.reactions.reduce(0) { $0 + $1.count }
+                if message.timestamp > tally.last { tally.last = message.timestamp }
                 if tally.sources.count < 3 { tally.sources.append(GIFSource(channelID: message.channelID, messageID: message.id)) }
                 if message.timestamp < tally.first { tally.first = message.timestamp }
                 if tally.gif.isGeneric && !gif.isGeneric { tally.gif.label = gif.label; tally.gif.isGeneric = false }
@@ -247,11 +262,20 @@ nonisolated struct PersonalRecap: Hashable, Sendable {
         for (person, counts) in gifs {
             let ranked = counts.sorted { ($1.value.count, $0.value.first, $0.key) < ($0.value.count, $1.value.first, $1.key) }
             guard let top = ranked.first?.value.count else { continue }
-            let tied = ranked.prefix { $0.value.count == top }.map { key, tally in
+            func ref(_ key: String, _ tally: (gif: ServerMosts.FoundGIF, count: Int, first: Date, last: Date, reactions: Int,
+                                               sources: [GIFSource])) -> GIFRef {
                 GIFRef(key: key, label: tally.gif.label, link: tally.gif.link, sources: tally.sources)
             }
+            let tied = ranked.prefix { $0.value.count == top }.map(ref)
             favorites[person, default: Favorites()].gif = tied.first
             favorites[person, default: Favorites()].gifCount = top
+            // Never posted one twice: the most reacted is their crowd favorite (tie, or no reactions → most recent).
+            if top == 1, tied.count > 1, let crowd = counts.max(by: {
+                ($0.value.reactions, $0.value.last, $0.key) < ($1.value.reactions, $1.value.last, $1.key)
+            }) {
+                favorites[person, default: Favorites()].gif = ref(crowd.key, crowd.value)
+                favorites[person, default: Favorites()].gifReactions = crowd.value.reactions > 0 ? crowd.value.reactions : nil
+            }
             // GIFs posted once each aren't a real tie, so there's nothing to pick.
             favorites[person, default: Favorites()].tiedGIFs = tied.count > 1 && top >= 2 ? tied : []
         }

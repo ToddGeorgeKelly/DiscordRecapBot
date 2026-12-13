@@ -11,10 +11,12 @@ struct GIFTieTests {
     let dog = "https://tenor.com/view/dog-spin-gif-222"
     let owl = "https://tenor.com/view/owl-blink-gif-333"
 
-    func message(_ id: String, by author: String, _ content: String, in channel: String = "general") -> ArchivedMessage {
+    func message(_ id: String, by author: String, _ content: String, in channel: String = "general",
+                 reactions: Int = 0) -> ArchivedMessage {
         ArchivedMessage(id: id, channelID: channel, authorID: author, timestamp: noon.addingTimeInterval(Double(Int(id) ?? 0) * 60),
                         content: content, attachmentCount: 0, stickerCount: 0, mentionedUserIDs: [], replyToAuthorID: nil,
-                        isEdited: false, isPinned: false, reactions: [])
+                        isEdited: false, isPinned: false,
+                        reactions: reactions == 0 ? [] : [ArchivedReaction(emoji: "😂", emojiKey: "😂", count: reactions)])
     }
 
     func archive(_ messages: [ArchivedMessage]) -> ServerArchive {
@@ -68,15 +70,64 @@ struct GIFTieTests {
         #expect(alice.tiedGIFs.isEmpty)
         #expect(!alice.hasGIFTie)
         #expect(alice.gifTieBadge == nil)
-        #expect(alice.gif?.key == "tenor:222")
+        // Nobody reacted, so the most recent one is the favorite.
+        #expect(alice.gif?.key == "tenor:333")
         #expect(alice.gifCount == 1)
+        #expect(alice.gifDetail == "1 time")
     }
 
-    @Test func aSavedPickForAOnePostTieFallsBackToTheFirstPosted() throws {
+    @Test func aSavedPickForAOnePostTieIsIgnored() throws {
         let results = ServerResults(archive: archive([
             message("1", by: "alice", dog), message("2", by: "alice", cat),
-        ]), omitted: [], nsfwOverride: nil, gifPicks: ["alice": "tenor:111"])
-        #expect(try #require(results.recap(for: "alice")).favorites.gif?.key == "tenor:222")
+        ]), omitted: [], nsfwOverride: nil, gifPicks: ["alice": "tenor:222"])
+        #expect(try #require(results.recap(for: "alice")).favorites.gif?.key == "tenor:111")
+    }
+
+    // MARK: Crowd favorite (no GIF posted twice)
+
+    @Test func withNoRepeatsTheMostReactedGIFIsTheCrowdFavorite() {
+        let alice = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", dog, reactions: 2), message("2", by: "alice", cat, reactions: 5),
+            message("3", by: "alice", owl, reactions: 1),
+        ]), excludingChannels: [])["alice"]!
+        #expect(alice.gif?.key == "tenor:111")
+        #expect(alice.gifReactions == 5)
+        #expect(alice.gifDetail == "Crowd favorite · 5 reactions")
+        #expect(!alice.hasGIFTie)
+    }
+
+    @Test func aReactionTieGoesToTheMostRecentGIF() {
+        let alice = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", dog, reactions: 3), message("2", by: "alice", cat, reactions: 3),
+            message("3", by: "alice", owl, reactions: 1),
+        ]), excludingChannels: [])["alice"]!
+        #expect(alice.gif?.key == "tenor:111")
+        #expect(alice.gifDetail == "Crowd favorite · 3 reactions")
+    }
+
+    @Test func oneReactionReadsSingular() {
+        let alice = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", dog, reactions: 1), message("2", by: "alice", cat),
+        ]), excludingChannels: [])["alice"]!
+        #expect(alice.gif?.key == "tenor:222")
+        #expect(alice.gifDetail == "Crowd favorite · 1 reaction")
+    }
+
+    @Test func aSingleGIFIsNotACrowdFavorite() {
+        let alice = PersonalRecap.favorites(in: archive([message("1", by: "alice", dog, reactions: 4)]),
+                                            excludingChannels: [])["alice"]!
+        #expect(alice.gif?.key == "tenor:222")
+        #expect(alice.gifReactions == nil)
+        #expect(alice.gifDetail == "1 time")
+    }
+
+    @Test func aRepeatedGIFBeatsAHeavilyReactedOne() {
+        let alice = PersonalRecap.favorites(in: archive([
+            message("1", by: "alice", dog), message("2", by: "alice", dog), message("3", by: "alice", cat, reactions: 50),
+        ]), excludingChannels: [])["alice"]!
+        #expect(alice.gif?.key == "tenor:222")
+        #expect(alice.gifReactions == nil)
+        #expect(alice.gifDetail == "2 times")
     }
 
     // MARK: Resolving the favorite

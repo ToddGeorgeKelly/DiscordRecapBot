@@ -3,6 +3,7 @@ import SwiftUI
 /// The host page's winner roles section: the per-server switch, the shared role, the permission check, and what
 /// happened at each reveal.
 struct WinnerRolesSection: View {
+    var title = "Winner roles"
     let settings: WinnerRoleSettings
     let check: RecapModel.RoleCheck?
     let entries: [WinnerRoleGiver.Entry]
@@ -28,7 +29,7 @@ struct WinnerRolesSection: View {
                 }
             }
         } header: {
-            Text("Winner roles")
+            Text(title)
         } footer: {
             Text("Off by default. When on, each award's role moves to its winners the moment it's revealed on the live stage (ties and pairs all get it), and Run Again moves it again. Omitted people and bots never get one. After Hours awards are skipped by default because roles are visible server-wide.")
         }

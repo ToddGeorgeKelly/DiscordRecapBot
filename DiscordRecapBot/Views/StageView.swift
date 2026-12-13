@@ -1027,11 +1027,17 @@ private struct StageLikedMessage: View {
             }
             .frame(width: isShared ? 220 : 340)
             VStack(alignment: .leading, spacing: 20) {
-                Text(twemoji: "“\(message.quote)”", size: quoteSize)
-                    .font(.system(size: quoteSize, weight: .semibold))
-                    .lineLimit(isShared ? 5 : 4)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
+                // A caption takes the room of two quote lines, so its picture is shorter. Sized so the runners-up still fit.
+                LikedMessageContent(message: message, maxImageHeight: message.caption == nil ? (isShared ? 220 : 300) : (isShared ? 150 : 200),
+                                    maxImageWidth: isShared ? 488 : 968,
+                                    badgeSize: isShared ? 26 : 32,
+                                    cornerRadius: 18, spacing: 18) { text, isCaption in
+                    Text(twemoji: "“\(text)”", size: quoteSize)
+                        .font(.system(size: quoteSize, weight: .semibold))
+                        .lineLimit(isCaption ? 2 : isShared ? 5 : 4)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                     .padding(.horizontal, 36)
                     .padding(.vertical, 28)
                     .frame(width: isShared ? 560 : 1040, alignment: .leading)
@@ -1065,12 +1071,14 @@ private struct StageLikedRunnerUp: View {
                 Text(twemoji: message.authorName, size: 26)
                     .font(.system(size: 26, weight: .semibold))
                     .lineLimit(1)
-                Text(twemoji: "“\(message.quote)”", size: 22)
-                    .font(.system(size: 22))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
+                LikedMessageContent(message: message, maxImageHeight: 64, maxImageWidth: 440, badgeSize: 16, cornerRadius: 8, spacing: 6) { text, isCaption in
+                    Text(twemoji: "“\(text)”", size: 22)
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(isCaption ? 1 : 2)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
                     if let top = message.topReaction {
                         EmojiImage(top, size: 24)
@@ -1294,6 +1302,8 @@ struct StageAvatars {
     var cache: AvatarCache?
     /// People a running profile fetch hasn't reached yet.
     var pendingProfileIDs: Set<String> = []
+    /// Pictures in liked messages. Nil in previews and tests: messages show their text.
+    var likedImages: LikedImageCache?
 
     /// True while their profile (banner and color) is still on its way, so their backdrop shows it's loading rather
     /// than a plain black fill. False once it arrives or fails, and for anyone the fetch isn't getting. Someone with
@@ -1724,6 +1734,13 @@ extension Award.Column {
         .frame(width: 1920, height: 1080)
 }
 
+#Preview("Certified Banger reveal with pictures, as posted") {
+    StageContent(session: StagePreviewData.likedSession(pictures: true), serverName: "The Group Chat")
+        .environment(\.stageAvatars, StageAvatars(likedImages: LikesPreviewData.likedImages))
+        .environment(\.stageIsSnapshot, true)
+        .frame(width: 1920, height: 1080)
+}
+
 #Preview("Certified Banger reveal, as posted") {
     StageContent(session: StagePreviewData.likedSession(), serverName: "The Group Chat")
         .environment(\.stageIsSnapshot, true)
@@ -1924,8 +1941,9 @@ extension StagePreviewData {
 
 extension StagePreviewData {
     /// Certified Banger revealed, with the Likes page's sample messages (a long winning one, then two runners-up).
-    static func likedSession() -> ShowSession {
-        let archive = LikesPreviewData.archive
+    /// With `pictures`, the winner also posted pictures and the first runner-up posted only one.
+    static func likedSession(pictures: Bool = false) -> ShowSession {
+        let archive = pictures ? LikesPreviewData.archiveWithPictures : LikesPreviewData.archive
         let liked = MostLiked(archive: archive, rule: LikeRule())
         let show = AwardShow(boards: [liked.board], afterHoursBoards: [], users: archive.users, hidden: [], hostID: "",
                              awards: Award.all.filter { $0.boardID == MostLiked.boardID || $0.id == "yapper" }, mostLiked: liked)

@@ -628,6 +628,12 @@ final class RecapModel {
             }
             finishDownload(ticket)
         }
+        // And the Certified Banger pictures, so its reveal shows them right away.
+        let liked = show.likedMessagesToPrefetch
+        if !liked.isEmpty {
+            let images = likedImageCache()
+            Task { await images.prefetch(liked) }
+        }
         slidePosters[guildID]?.stop()
         slidePosters[guildID] = nil
         pausedPosts.remove(guildID)
@@ -762,6 +768,18 @@ final class RecapModel {
         return cache
     }
 
+    /// Pictures in liked messages. With the bot token it fetches the messages again for fresh file links; without it
+    /// only already-downloaded pictures show.
+    func likedImageCache() -> LikedImageCache {
+        var cache = LikedImageCache(directory: LikedImageCache.standardDirectory)
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !token.isEmpty {
+            let client = DiscordClient(token: token)
+            cache.fetchMessage = { try await client.message(channelID: $0, messageID: $1) }
+        }
+        return cache
+    }
+
     private func makeSlidePoster(guildID: String, token: String) -> SlidePoster {
         let client = DiscordClient(token: token)
         return SlidePoster(render: { [weak self] post in
@@ -772,6 +790,10 @@ final class RecapModel {
             if let tile = post.session.currentTile, let winnerID = ProfileBackdrop.soloWinnerID(tile.winners),
                let banner = avatars.art(userID: winnerID)?.banner() {
                 _ = await AvatarCache.standard.stillData(for: banner)
+            }
+            // Certified Banger's pictures, in case the show-start download hasn't finished or failed.
+            if post.session.currentTile?.award.boardID == MostLiked.boardID {
+                await avatars.likedImages?.prefetch(post.session.show.likedMessagesToPrefetch)
             }
             return await SlideRenderer.png(of: post.session, serverName: archive?.guildName ?? "Server",
                                            avatars: avatars, gifs: gifCache())
@@ -991,12 +1013,13 @@ final class RecapModel {
         responder.start()
     }
 
-    /// Draws a recap slide, fetching the person's avatar, banner, frame, favorite server emoji, and favorite GIF first so they're in the picture.
+    /// Draws a recap slide, fetching the person's avatar, banner, frame, liked message's picture, favorite server emoji, and favorite GIF first so they're in the picture.
     private func recapPNG(_ recap: PersonalRecap, guildID: String) async -> Data? {
         let avatars = avatars(guildID: guildID)
         if let user = avatars.users[recap.userID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
         for image in avatars.art(userID: recap.userID)?.stillDownloads ?? [] { _ = await AvatarCache.standard.stillData(for: image) }
         if let emoji = recap.favorites.customEmoji { _ = await AvatarCache.standard.imageData(for: emoji.cdnImage) }
+        if let liked = recap.likedMessage { _ = await avatars.likedImages?.image(for: liked) }
         let gifs = gifCache()
         if let gif = recap.favorites.gif { await gifs.prefetch([gif]) }
         return await SlideRenderer.png(of: recap, avatars: avatars, gifs: gifs)
@@ -1042,10 +1065,10 @@ final class RecapModel {
 
     // MARK: Profiles
 
-    /// Who's who for avatar circles, banners, and frames in this server.
+    /// Who's who for avatar circles, banners, and frames in this server, and the pictures in its liked messages.
     func avatars(guildID: String) -> StageAvatars {
         StageAvatars(guildID: guildID, users: results[guildID]?.archive.users ?? [:], profiles: profiles, cache: .standard,
-                     pendingProfileIDs: pendingProfiles[guildID] ?? [])
+                     pendingProfileIDs: pendingProfiles[guildID] ?? [], likedImages: likedImageCache())
     }
 
     /// Fetches the banners and profile colors of the server's members who don't have them yet (everyone, with

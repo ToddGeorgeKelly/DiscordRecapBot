@@ -85,7 +85,13 @@ nonisolated struct LikedImageCache: Sendable {
         }
         guard let (data, response) = try? await transport.data(for: URLRequest(url: picture.url)),
               (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
-        let found = picture.url.pathExtension.lowercased()
+        return store(data, pathExtension: picture.url.pathExtension, moreCount: picture.moreCount, for: message)
+    }
+
+    /// Saves a message's downloaded picture. Nil when it can't be written or the ID can't name a file.
+    func store(_ data: Data, pathExtension: String, moreCount: Int, for message: LikedMessage) -> Cached? {
+        guard Self.isSafe(message.id) else { return nil }
+        let found = pathExtension.lowercased()
         let name = message.id + "." + (LikedMessage.imageExtensions.contains(found) ? found : "img")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -93,7 +99,7 @@ nonisolated struct LikedImageCache: Sendable {
         } catch {
             return nil
         }
-        save(Info(fileName: name, moreCount: picture.moreCount), for: message.id)
+        save(Info(fileName: name, moreCount: moreCount), for: message.id)
         return cached(for: message)
     }
 

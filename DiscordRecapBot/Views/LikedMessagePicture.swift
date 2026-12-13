@@ -1,0 +1,113 @@
+import SwiftUI
+
+/// A liked message's body: its picture (with a "+N" badge when it has more) and its text as a caption underneath (or
+/// beside it, with `captionBeside`), or
+/// just its quote when there's no picture to show. The picture comes from `stageAvatars.likedImages`, read straight from
+/// disk in a snapshot and loaded in the background otherwise; until it loads, or when it can't, the quote shows
+/// ("🖼️ An image" for a picture alone). `quote` styles the text; its flag is true when the text is a caption.
+struct LikedMessageContent<Quote: View>: View {
+    let message: LikedMessage
+    let maxImageHeight: CGFloat
+    var maxImageWidth: CGFloat = .infinity
+    var captionBeside = false
+    var badgeSize: CGFloat = 18
+    var cornerRadius: CGFloat = 12
+    var spacing: CGFloat = 12
+    var alignment: HorizontalAlignment = .leading
+    @ViewBuilder let quote: (_ text: String, _ isCaption: Bool) -> Quote
+    @Environment(\.stageAvatars) private var avatars
+    @Environment(\.stageIsSnapshot) private var isSnapshot
+    @State private var loaded: LoadedLikedPicture?
+
+    var body: some View {
+        Group {
+            if let picture = loaded ?? (isSnapshot ? LoadedLikedPicture(avatars.likedImages?.cached(for: message)) : nil) {
+                let image = LikedPicture(picture: picture, maxWidth: maxImageWidth, maxHeight: maxImageHeight, badgeSize: badgeSize,
+                                         cornerRadius: cornerRadius)
+                if captionBeside {
+                    HStack(alignment: .top, spacing: spacing) {
+                        image
+                        if let caption = message.caption {
+                            quote(caption, true)
+                        }
+                    }
+                } else {
+                    VStack(alignment: alignment, spacing: spacing) {
+                        image
+                        if let caption = message.caption {
+                            quote(caption, true)
+                        }
+                    }
+                }
+            } else {
+                quote(message.quote, false)
+            }
+        }
+        .task(id: message.id) {
+            loaded = nil
+            guard !isSnapshot, message.mayHaveImage, let cache = avatars.likedImages else { return }
+            loaded = await LoadedLikedPicture(cache.image(for: message))
+        }
+    }
+}
+
+/// A liked message's picture read from the cache, and how many more the message has.
+struct LoadedLikedPicture: Equatable {
+    var image: NSImage
+    var moreCount: Int
+
+    init?(_ cached: LikedImageCache.Cached?) {
+        guard let cached, let image = NSImage(contentsOf: cached.file) else { return nil }
+        self.image = image
+        moreCount = cached.moreCount
+    }
+}
+
+/// The picture itself, fitted into `maxWidth` × `maxHeight` (never bigger than it is, so a small one isn't blown up), with
+/// a "+N" badge in its corner for the message's other pictures. Drawn at an exact size so the corners and badge sit on the
+/// picture rather than on empty space beside it; shrinks in steps when its row is narrower than that.
+private struct LikedPicture: View {
+    let picture: LoadedLikedPicture
+    let maxWidth: CGFloat
+    let maxHeight: CGFloat
+    let badgeSize: CGFloat
+    let cornerRadius: CGFloat
+
+    /// The biggest size with the picture's shape inside the limits.
+    static func fittedSize(of size: CGSize, maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let scale = min(1, maxWidth / size.width, maxHeight / size.height)
+        return CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+    }
+
+    var body: some View {
+        let fitted = Self.fittedSize(of: picture.image.size, maxWidth: maxWidth, maxHeight: maxHeight)
+        ViewThatFits(in: .horizontal) {
+            ForEach([1, 0.75, 0.5, 0.3], id: \.self) { step in
+                sized(CGSize(width: fitted.width * step, height: fitted.height * step))
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(picture.moreCount > 0 ? "Picture, \(picture.moreCount) more" : "Picture")
+    }
+
+    private func sized(_ size: CGSize) -> some View {
+        Image(nsImage: picture.image)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size.width, height: size.height)
+            .clipShape(.rect(cornerRadius: cornerRadius))
+            .overlay(alignment: .bottomTrailing) {
+                if picture.moreCount > 0 {
+                    Text("+\(picture.moreCount)")
+                        .font(.system(size: badgeSize, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, badgeSize * 0.6)
+                        .padding(.vertical, badgeSize * 0.25)
+                        .background(.black.opacity(0.65), in: .capsule)
+                        .padding(badgeSize * 0.5)
+                        .fixedSize()
+                }
+            }
+    }
+}

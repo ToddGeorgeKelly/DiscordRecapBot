@@ -198,11 +198,15 @@ private struct RecapQuote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(twemoji: "“\(message.quote)”", size: 30)
-                .font(.system(size: 30, weight: .semibold))
-                .lineLimit(lineLimit)
-                .truncationMode(.tail)
-                .fixedSize(horizontal: false, vertical: true)
+            // The picture sits beside its caption and is about as tall as the quote's lines would be, so the layouts still fit.
+            LikedMessageContent(message: message, maxImageHeight: CGFloat(lineLimit) * 40, maxImageWidth: 320, captionBeside: true,
+                                badgeSize: 22, cornerRadius: 14, spacing: 20) { text, isCaption in
+                Text(twemoji: "“\(text)”", size: 30)
+                    .font(.system(size: 30, weight: .semibold))
+                    .lineLimit(lineLimit)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 12) {
                 if let top = message.topReaction {
                     EmojiImage(top, size: 36)
@@ -469,6 +473,13 @@ enum RecapPreviewData {
 #Preview("Recap slide") {
     RecapSlideView(recap: RecapPreviewData.full)
         .environment(\.stageGIFs, StagePreviewData.gifCache)
+        .frame(width: 1920, height: 1080)
+}
+
+#Preview("Recap slide, liked message with pictures, as posted") {
+    RecapSlideView(recap: RecapPreviewData.full)
+        .environment(\.stageAvatars, StageAvatars(likedImages: LikesPreviewData.likedImages))
+        .environment(\.stageIsSnapshot, true)
         .frame(width: 1920, height: 1080)
 }
 

@@ -140,7 +140,7 @@ struct LikesView: View {
     }
 }
 
-/// One liked message: the author's avatar and name, the message, and its likes with the top reaction.
+/// One liked message: the author's avatar and name, the message (its picture, if it has one), and its likes with the top reaction.
 struct LikedMessageCard: View {
     let message: LikedMessage
     let rule: LikeRule
@@ -152,11 +152,13 @@ struct LikedMessageCard: View {
                 Text(twemoji: message.authorName, size: 15)
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
-                Text(twemoji: message.quote, size: 14)
-                    .font(.system(size: 14))
-                    .lineLimit(4)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
+                LikedMessageContent(message: message, maxImageHeight: 220, maxImageWidth: 420, badgeSize: 13, cornerRadius: 8, spacing: 6) { text, isCaption in
+                    Text(twemoji: text, size: 14)
+                        .font(.system(size: 14))
+                        .lineLimit(isCaption ? 3 : 4)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 6) {
                     if let top = message.topReaction {
                         EmojiImage(top, size: 16)
@@ -189,6 +191,33 @@ struct LikedMessageCard: View {
 }
 
 enum LikesPreviewData {
+    /// The sample messages with pictures: Maximilian's also has three photos, and Alice's is a photo alone.
+    static var archiveWithPictures: ServerArchive {
+        var archive = archive
+        for index in archive.messages.indices where ["1", "2"].contains(archive.messages[index].id) {
+            archive.messages[index].attachmentCount = archive.messages[index].id == "2" ? 3 : 1
+            if archive.messages[index].id == "1" { archive.messages[index].content = "" }
+        }
+        return archive
+    }
+
+    /// A cache holding a drawn sample picture for messages 1 and 2.
+    static var likedImages: LikedImageCache {
+        let cache = LikedImageCache(directory: FileManager.default.temporaryDirectory.appending(path: "LikedImagePreview"))
+        let image = NSImage(size: NSSize(width: 640, height: 480), flipped: false) { rect in
+            NSGradient(colors: [.systemPink, .systemOrange, .systemYellow])?.draw(in: rect, angle: 35)
+            NSAttributedString(string: "🍕", attributes: [.font: NSFont.systemFont(ofSize: 220)]).draw(at: NSPoint(x: 200, y: 110))
+            return true
+        }
+        if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            for (id, more) in [("1", 0), ("2", 2)] {
+                let message = LikedMessage(id: id, channelID: "general", authorID: "", authorName: "", timestamp: .now, quote: "", likes: 1)
+                _ = cache.store(png, pathExtension: "png", moreCount: more, for: message)
+            }
+        }
+        return cache
+    }
+
     static var archive: ServerArchive {
         let start = Date(timeIntervalSince1970: 1_772_582_400)
         var archive = ServerArchive(guildID: "g", guildName: "The Group Chat", rangeStart: start, rangeEnd: start.addingTimeInterval(86400))

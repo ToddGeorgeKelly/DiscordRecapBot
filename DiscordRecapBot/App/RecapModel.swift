@@ -826,6 +826,8 @@ final class RecapModel {
             // A lone winner's banner goes behind their reveal; the live stage has usually fetched it already.
             if let tile = post.session.currentTile, let winnerID = ProfileBackdrop.soloWinnerID(tile.winners),
                let art = avatars.art(userID: winnerID) {
+                // Their avatar too: without a profile color, its main color fills behind them.
+                if let user = avatars.users[winnerID] { _ = await AvatarCache.standard.imageData(for: user, guildID: guildID) }
                 if let banner = art.banner() { _ = await AvatarCache.standard.stillData(for: banner) }
                 if animated {
                     for image in art.movingDownloads { _ = await AvatarCache.standard.file(for: image) }

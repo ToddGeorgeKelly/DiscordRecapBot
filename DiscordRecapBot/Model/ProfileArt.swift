@@ -34,6 +34,9 @@ nonisolated struct ProfileArt: Hashable, Sendable {
     /// Profile color as 0xRRGGBB.
     var accentColor: Int?
     var decorationAsset: String?
+    /// Their avatar's main color (see `AvatarColor`), the fill when they have no profile color. Only looked up for
+    /// people without one; nil until their avatar is downloaded, or when it's greyscale.
+    var avatarColor: ProfileBackdrop.RGB?
 
     static let bannerSize = 1024
     static let decorationSize = 256

@@ -1223,7 +1223,8 @@ private struct StageWinnerBackdrop: View {
                         RadialGradient(colors: [.black, .black.opacity(0.5), .clear], center: UnitPoint(x: 0.5, y: 0.55),
                                        startRadius: 100, endRadius: 1000)
                     }
-            } else if art?.accentColor != nil {
+            } else if art?.accentColor != nil || art?.avatarColor != nil {
+                // Their profile color, else their avatar's main color, glows behind them (plain slate doesn't).
                 RadialGradient(colors: [Color(backdrop.fade).opacity(0.55), .clear], center: UnitPoint(x: 0.5, y: 0.55),
                                startRadius: 0, endRadius: 800)
             }
@@ -1582,7 +1583,13 @@ struct StageAvatars {
     /// A person's banner, profile color, and decoration here. Nil for a pair or someone not in the archive.
     func art(userID: String?) -> ProfileArt? {
         guard let userID, let user = users[userID] else { return nil }
-        return ProfileArt(userID: userID, guildID: guildID, user: user, profile: profiles[userID])
+        var art = ProfileArt(userID: userID, guildID: guildID, user: user, profile: profiles[userID])
+        // Without a profile color, their avatar's main color fills instead. Read from the cached avatar file, which
+        // is downloaded before any posted image is drawn, so snapshots get it too.
+        if art.accentColor == nil, let file = cache?.fileURL(for: user) {
+            art.avatarColor = AvatarColorCache.shared.color(of: file)
+        }
+        return art
     }
 }
 

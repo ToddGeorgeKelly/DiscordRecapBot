@@ -27,7 +27,8 @@ nonisolated struct ProfileBackdrop: Hashable, Sendable {
     /// White body text needs 4.5:1 (WCAG AA).
     static let readableContrast = 4.5
 
-    /// Their profile color, black when they haven't picked one. Fills the space when there's no banner.
+    /// Their profile color; without one, their avatar's main color, else slate (see `AvatarColor`). Fills the space
+    /// when there's no banner.
     let fill: RGB
     /// The fill, deepened (same hue) just enough for white text on it to reach `readableContrast`.
     let fade: RGB
@@ -47,7 +48,8 @@ nonisolated struct ProfileBackdrop: Hashable, Sendable {
          isProfilePending: Bool = false, postsMotion: Bool = false) {
         self.isProfilePending = isProfilePending && !isSnapshot
         self.isSnapshot = isSnapshot
-        let fill = art?.accentRGB.map { RGB(red: $0.red, green: $0.green, blue: $0.blue) } ?? .black
+        let fill = AvatarColor.fill(accent: art?.accentRGB.map { RGB(red: $0.red, green: $0.green, blue: $0.blue) },
+                                    avatar: art?.avatarColor)
         self.fill = fill
         fade = Self.readable(fill)
         still = art?.banner()

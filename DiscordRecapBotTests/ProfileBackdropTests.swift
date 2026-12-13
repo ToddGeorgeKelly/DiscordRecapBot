@@ -14,17 +14,17 @@ struct ProfileBackdropTests {
 
     // MARK: Colors
 
-    @Test func fillsWithTheProfileColorOrBlackWithoutOne() {
+    @Test func fillsWithTheProfileColorOrSlateWithoutOneOrAnAvatarColor() {
         #expect(ProfileBackdrop(art: art(accent: 0x861FC0)).fill == RGB(red: 0x86 / 255, green: 0x1F / 255, blue: 0xC0 / 255))
-        #expect(ProfileBackdrop(art: art()).fill == .black)
-        #expect(ProfileBackdrop(art: nil).fill == .black)
+        #expect(ProfileBackdrop(art: art()).fill == AvatarColor.slate)
+        #expect(ProfileBackdrop(art: nil).fill == AvatarColor.slate)
     }
 
     @Test func aDarkProfileColorFadesAsItIs() {
         let purple = ProfileBackdrop(art: art(accent: 0x861FC0))
         #expect(purple.fade == purple.fill)
         #expect(purple.fade.contrastWithWhite >= 4.5)
-        #expect(ProfileBackdrop(art: nil).fade == .black)
+        #expect(ProfileBackdrop(art: nil).fade == AvatarColor.slate)
     }
 
     @Test(arguments: [0xFFFFFF, 0xFFE66D, 0x9BF6FF, 0xF4A6C0])

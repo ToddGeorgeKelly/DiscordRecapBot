@@ -32,6 +32,8 @@ struct AwardShowHostView: View {
                             .frame(width: 320)
                         maxAwardsField
                             .frame(width: 320)
+                        scoringFields
+                            .frame(width: 320)
                         rareSharesFields
                             .frame(width: 320)
                         voteChannelPicker
@@ -80,6 +82,7 @@ struct AwardShowHostView: View {
                 hostPicker
                 maxAwardsField
                 cappedPeople(session)
+                scoringFields
                 rareSharesFields
                 voteChannelPicker
                 chatVotesStatus
@@ -87,7 +90,7 @@ struct AwardShowHostView: View {
                 postingControls
                 slidePostsStatus
             } footer: {
-                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host or max awards per person takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
+                Text("On the stage: click a tile to open it, right-click a revealed tile to run it again. Space reveals or moves on, Esc goes back to the grid, ← → step through the finale. A new host, max awards per person, or scoring takes effect on Restart Show. Chat is read every 2 seconds while an award takes predictions; Reveal reads it once more first.")
             }
 
             winnerRolesSection
@@ -157,7 +160,7 @@ struct AwardShowHostView: View {
                 feedback = nil
             }
         } message: {
-            Text("Every tile goes back to not run and all predictions and points are cleared. Award, omit, host, and max awards changes since the show started are picked up.")
+            Text("Every tile goes back to not run and all predictions and points are cleared. Award, omit, host, max awards, and scoring changes since the show started are picked up.")
         }
     }
 
@@ -180,6 +183,14 @@ struct AwardShowHostView: View {
                                  set: { model.setMaxAwardsPerPerson($0, guildID: guildID) }),
                   format: .number, prompt: Text("No limit"))
             .help("Someone who'd win more keeps the ones they lead most clearly; the rest go to the next person. The sidebar still shows the true winners.")
+    }
+
+    /// The show picks the scoring up on Restart Show; `!recap` ranks and the CSV right away.
+    private var scoringFields: some View {
+        ScoringSettingsFields(settings: model.scoringSettings(guildID: guildID),
+                              hasMaxAwards: (model.maxAwardsPerPerson(guildID: guildID) ?? 0) > 0) {
+            model.setScoringSettings($0, guildID: guildID)
+        }
     }
 
     /// When rare awards (haikus, pangrams…) show "100% of all pangrams" on stage and on `!recap` slides. Applies right away.
@@ -504,4 +515,52 @@ struct ShowHostPicker: View {
         onChange(user.id)
         text = ""
     }
+}
+
+/// Totals, Per message, or Both for the rate-able awards; the message minimum; and, when there's a max awards per
+/// person, whether per-message wins count toward it.
+struct ScoringSettingsFields: View {
+    let settings: ScoringSettings
+    let hasMaxAwards: Bool
+    let onChange: (ScoringSettings) -> Void
+
+    var body: some View {
+        Picker("Scoring", selection: Binding(get: { settings.mode }, set: { mode in change { $0.mode = mode } })) {
+            ForEach(ScoringSettings.Mode.allCases, id: \.self) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+        .help("Per message scores style and timing awards (Night Owl, Meme Lord…) by rate, so the biggest posters don't sweep them. Both gives each of those awards two winners: most overall and best per message. Volume, rare, and After Hours awards always stay totals. Takes effect on Restart Show.")
+        if settings.mode != .totals {
+            TextField("Min messages to qualify",
+                      value: Binding(get: { settings.minMessages }, set: { minimum in change { $0.minMessages = max(1, minimum) } }),
+                      format: .number, prompt: Text("\(ScoringSettings.defaultMinMessages)"))
+                .help("Only people with at least this many messages can win per message, so a handful of messages can't win on a tiny number.")
+            if hasMaxAwards {
+                Toggle("Per-message wins count toward the max", isOn: Binding(
+                    get: { settings.perMessageWinsCountTowardCap },
+                    set: { on in change { $0.perMessageWinsCountTowardCap = on } }))
+                    .help("Off: a per-message win never uses up one of someone's max awards. On: winning both ways still counts as one.")
+            }
+        }
+    }
+
+    private func change(_ edit: (inout ScoringSettings) -> Void) {
+        var changed = settings
+        edit(&changed)
+        onChange(changed)
+    }
+}
+
+#Preview("Scoring settings") {
+    @Previewable @State var settings = ScoringSettings(mode: .both)
+    Form {
+        Section {
+            ScoringSettingsFields(settings: settings, hasMaxAwards: true) { settings = $0 }
+        } footer: {
+            Text("A new host, max awards per person, or scoring takes effect on Restart Show.")
+        }
+    }
+    .formStyle(.grouped)
+    .frame(width: 520, height: 260)
 }

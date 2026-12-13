@@ -77,3 +77,22 @@ nonisolated struct MusicLibrary: Sendable {
         try save(settings)
     }
 }
+
+/// Which part of the show Settings → Music's file picker is choosing a song for.
+/// SwiftUI closes the picker (setting `isPresented` to false) *before* it hands over the file, so the section is
+/// kept separately and only forgotten once the file has arrived.
+nonisolated struct SongPick: Hashable, Sendable {
+    var isPresented = false
+    private var section: ShowMusic.Section?
+
+    mutating func choose(_ section: ShowMusic.Section) {
+        self.section = section
+        isPresented = true
+    }
+
+    /// The section the picked file is for, forgetting it.
+    mutating func finish() -> ShowMusic.Section? {
+        defer { section = nil }
+        return section
+    }
+}

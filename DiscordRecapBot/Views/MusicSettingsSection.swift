@@ -6,7 +6,7 @@ struct MusicSettingsSection: View {
     let music: MusicDirector
     let title: String
     /// The section whose song the file picker is choosing.
-    @State private var choosing: ShowMusic.Section?
+    @State private var pick = SongPick()
     @State private var error: String?
 
     var body: some View {
@@ -22,9 +22,9 @@ struct MusicSettingsSection: View {
         } footer: {
             Text("Songs are copied into the app, so they keep working if you move the originals. They loop, crossfade when the stage changes, and a part with no song is silent. Every server's show uses the same music.")
         }
-        .fileImporter(isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+        .fileImporter(isPresented: $pick.isPresented,
                       allowedContentTypes: [.mp3, .mpeg4Audio, .wav, .aiff]) { result in
-            guard let section = choosing else { return }
+            guard let section = pick.finish() else { return }
             do {
                 try music.importSong(from: result.get(), for: section)
                 error = nil
@@ -51,7 +51,7 @@ struct MusicSettingsSection: View {
                     .help("Preview the song here, at this part's volume")
                     Button("Clear", role: .destructive) { music.clear(section) }
                 }
-                Button(track == nil ? "Choose…" : "Replace…") { choosing = section }
+                Button(track == nil ? "Choose…" : "Replace…") { pick.choose(section) }
             }
             Label(track?.title ?? "No song: silence", systemImage: track == nil ? "speaker.slash" : "music.note")
                 .foregroundStyle(track == nil ? .secondary : .primary)
@@ -78,7 +78,7 @@ extension ShowMusic.Section {
         case .grid: "The grid, and an award before its voting opens"
         case .voting: "While voting is open on an award"
         case .reveal: "From the drumroll through the winner and full chart; starts from the top each time"
-        case .standBy: "While Please stand by is up"
+        case .standBy: "Starting soon, before the show, and while Please stand by is up"
         case .finale: "The haikus and the prediction scoreboard at the end"
         }
     }

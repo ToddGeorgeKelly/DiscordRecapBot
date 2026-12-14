@@ -1,0 +1,29 @@
+# Builds the Windows installer and portable zip on GitHub's Windows machines.
+# Run it from the Actions tab (Build Windows app → Run workflow), or push a tag like v1.0.1.
+name: Build Windows app
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+      - run: npm ci
+        working-directory: windows
+      - run: npm test
+        working-directory: windows
+      - run: npm run dist
+        working-directory: windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Discord-Recap-Bot-Windows
+          path: |
+            windows/release/*.exe
+            windows/release/*.zip

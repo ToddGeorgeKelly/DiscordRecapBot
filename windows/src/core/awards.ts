@@ -1,7 +1,7 @@
 // Awards, their columns, which ones make the cut, and per-message rate boards.
 // Ported from Award.swift, AwardShow.swift (columns), AwardFilter.swift, and RateBoard.swift.
 import type { Entry, Leaderboard } from './types';
-import { standardCompare } from './text';
+import { rateBoardFor, rateLeaderboard } from './rateBoard';
 
 export type Pick = 'most' | 'least' | 'leastAllowingZero';
 
@@ -13,6 +13,8 @@ export interface Award {
   boardID: string;
   pick: Pick;
   singleMessageBoardID?: string;
+  /** One of the host's House Rules awards. The Windows port doesn't make these yet, so it's always unset here. */
+  isCustom?: boolean;
 }
 
 const a = (id: string, emoji: string, name: string, goesTo: string, boardID: string,
@@ -165,50 +167,12 @@ export function statusText(v: Visibility, award: Award): string {
 
 // MARK: Per-message rates
 
-interface RateSpec {
-  boardID: string;
-  perMessage?: { one: string; many: string };
-}
-
-const RATE_SPECS: Record<string, RateSpec> = {
-  night_owl: { boardID: 'nightOwl' },
-  early_bird: { boardID: 'earlyBird' },
-  hard_at_work: { boardID: 'workHours' },
-  weekend: { boardID: 'weekend' },
-  meme_lord: { boardID: 'imageMessages' },
-  gif: { boardID: 'gifs' },
-  links: { boardID: 'links' },
-  caps: { boardID: 'allCaps' },
-  questions: { boardID: 'questions' },
-  laughs: { boardID: 'laughs' },
-  emojis: { boardID: 'emojiMessages' },
-  pinger: { boardID: 'mentionMessages' },
-  pins: { boardID: 'pins' },
-  most_wanted: { boardID: 'mentionsReceived', perMessage: { one: '@mention', many: '@mentions' } },
-  starter: { boardID: 'repliesReceived', perMessage: { one: 'reply', many: 'replies' } },
-};
-
 export const DEFAULT_MIN_MESSAGES = 100;
 
-/** A rate-able award's per-message board, value = the rate, detail = "412 of 777". */
+/** A rate-able award's per-message board as a plain leaderboard, value = the rate, detail = "412 of 777". */
 export function rateBoard(awardID: string, boards: Leaderboard[], minMessages: number): Leaderboard | undefined {
-  const spec = RATE_SPECS[awardID];
-  const messages = boards.find((b) => b.id === 'messages');
-  if (!spec || !messages) return undefined;
-  const counts = new Map((boards.find((b) => b.id === spec.boardID)?.entries ?? []).map((e) => [e.id, e.value]));
-  const rows: Entry[] = [];
-  for (const entry of messages.entries) {
-    if (entry.value < Math.max(minMessages, 1)) continue;
-    const numerator = Math.trunc(counts.get(entry.id) ?? 0);
-    const denominator = Math.trunc(entry.value);
-    const n = numerator.toLocaleString('en-US'), d = denominator.toLocaleString('en-US');
-    const detail = spec.perMessage
-      ? `${n} ${numerator === 1 ? spec.perMessage.one : spec.perMessage.many} on ${d} ${denominator === 1 ? 'message' : 'messages'}`
-      : `${n} of ${d}`;
-    rows.push({ id: entry.id, label: entry.label, value: numerator / denominator, detail, people: entry.people });
-  }
-  rows.sort((x, y) => (x.value !== y.value ? y.value - x.value : standardCompare(x.label, y.label)));
-  return { id: spec.boardID + '.perMessage', title: 'Per message', blurb: `Min. ${minMessages} messages.`, category: 'Style', entries: rows };
+  const board = rateBoardFor(awardID, boards, minMessages);
+  return board && rateLeaderboard(board);
 }
 
 // MARK: CSV

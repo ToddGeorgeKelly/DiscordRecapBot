@@ -10,6 +10,10 @@ import {
   AwardExamples, type Example, type LikeRule, type LikedMessage, Mentioners, MostLiked, type ReactionOption,
   canCountPeople, defaultLikeRule, reactionOptions,
 } from './likes';
+import { AwardShow } from './awardShow';
+import { type RareRule, ShareOfTotal, defaultRareRule } from './shareOfTotal';
+import { type ScoringSettings, defaultScoringSettings } from './scoring';
+import { ShowBalance, type Suggestion, suggestion } from './showBalance';
 
 export interface UserInfo {
   id: string;
@@ -90,6 +94,7 @@ export class ServerResults {
   boards: Leaderboard[] = [];
   afterHoursBoards: Leaderboard[] = [];
   haikus: Haiku[] = [];
+  private shareTotals = new ShareOfTotal();
 
   constructor(readonly archive: ServerArchive, settings: Partial<ResultsSettings> = {}) {
     this.allBoards = Stats.leaderboards(archive);
@@ -119,6 +124,41 @@ export class ServerResults {
     this.boards = [...this.allBoards, this.mostLiked.board()].map((b) => omitting(b, hidden));
     this.haikus = this.allHaikus.filter((h) => !hidden.has(h.authorID));
     this.afterHoursBoards = this.allAfterHoursBoards.map((b) => omitting(b, hidden));
+    // Totals come from the boards before hidden people are taken out, so hidden people still count.
+    this.shareTotals = new ShareOfTotal([...this.allBoards, ...this.allAfterHoursBoards]);
+  }
+
+  // MARK: The award show
+
+  /** Each winner's share of the server-wide total, hidden people counted, with this rule for the rare awards. */
+  shares(rareRule: RareRule = defaultRareRule()): ShareOfTotal {
+    return this.shareTotals.withRareRule(rareRule);
+  }
+
+  /** A fresh awards show with this server's awards, cut settings, and hidden people. After Hours tiles are on when the
+   *  server has NSFW channels, as in the sidebar. `maxAwardsPerPerson` is the host's limit for the show only (null =
+   *  none); the sidebar keeps the true winners. `rareShares` is when the rare awards show their share of the total.
+   *  `scoring` is how the rate-able awards are scored. No Server Mosts or GIFs yet: the Windows port doesn't compute them. */
+  makeShow(hostID: string, maxAwardsPerPerson: number | null = null, rareShares: RareRule = defaultRareRule(),
+    scoring: ScoringSettings = defaultScoringSettings()): AwardShow {
+    const show = new AwardShow({
+      boards: this.boards, afterHoursBoards: this.afterHoursBoards, users: this.archive.users, hidden: this.hidden, hostID,
+      awardSettings: this.awardSettings, awards: [...ALL_AWARDS, ...AFTER_HOURS_AWARDS], maxAwardsPerPerson,
+      mentioners: this.mentioners, mostLiked: this.mostLiked, shares: this.shares(rareShares), scoring, examples: this.examples,
+    });
+    show.includesAfterHours = this.nsfwChannelIDs.size > 0;
+    return show;
+  }
+
+  /** The dry run: this server's show under these settings, built by the same `makeShow` that starts the real one. */
+  balance(scoring: ScoringSettings, maxAwards: number | null): ShowBalance {
+    return ShowBalance.of(this.makeShow('', maxAwards, defaultRareRule(), scoring));
+  }
+
+  /** The suggested settings for a lopsided show, or undefined when these settings already spread it out. About 15
+   *  dry runs, so it runs in the results worker, off the window's thread. */
+  suggestion(scoring: ScoringSettings, maxAwards: number | null): Suggestion | undefined {
+    return suggestion(scoring, maxAwards, (s, m) => this.balance(s, m));
   }
 
   setOmitsFormerMembers(omits: boolean) {
@@ -128,6 +168,7 @@ export class ServerResults {
 
   setNSFWChannels(override: Set<string> | null) {
     this.nsfwOverride = override;
+    this.examples.nsfwChannels = this.nsfwChannelIDs;
     this.mostLiked = new MostLiked(this.archive, this.likeRule, this.nsfwChannelIDs);
     this.allAfterHoursBoards = Stats.afterHoursBoards(this.archive, this.nsfwChannelIDs);
     this.setOmitted(this.omitted);

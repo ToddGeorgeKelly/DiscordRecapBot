@@ -66,6 +66,10 @@ export interface DiscordMessage {
   sticker_items?: unknown[];
   reactions?: { count: number; emoji: { id?: string | null; name?: string | null } }[];
   referenced_message?: { author: DiscordUser } | null;
+  /** 0 for a plain message, 19 for a reply; other types are system messages. */
+  type?: number;
+  /** The author's server membership, sent with messages read in a server. */
+  member?: { nick?: string | null } | null;
 }
 
 export class DiscordError extends Error {

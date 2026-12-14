@@ -1,7 +1,7 @@
 // What counts as a like, the most-liked messages, who pinged whom, and the messages behind the message awards.
 // Ported from MostLiked.swift, Mentioners.swift, and AwardExamples.swift.
 import type { ArchivedMessage, ArchivedReaction, Entry, Leaderboard, ServerArchive } from './types';
-import { local, standardCompare, unknownName, words } from './text';
+import { compareTuples, local, standardCompare, unknownName, words } from './text';
 import { MOST_LIKED_BOARD_ID } from './awards';
 import { haikuLines, isKeyboardSmash, isNice, isPalindrome, isPangram } from './wordplay';
 import { jinxes } from './recapStats';
@@ -83,6 +83,39 @@ export interface LikedMessage {
   quote: string;
   likes: number;
   topReaction?: string;
+  /** The message has an image file or an image/GIF link preview (or a file an older archive didn't describe), so a
+   *  fresh copy of it may have a picture to show. */
+  mayHaveImage: boolean;
+}
+
+/** File extensions drawn as pictures. */
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic', 'avif']);
+/** Embed types that carry a picture: an image link, or a GIF (Tenor, Giphy) whose preview is a still. */
+const IMAGE_EMBED_TYPES = new Set(['image', 'gifv']);
+/** Link preview types (a YouTube video, a website's card) whose thumbnail shows for a message that's only a link. */
+const LINK_EMBED_TYPES = new Set(['link', 'video', 'rich', 'article']);
+
+/** Whether a file is a picture, by its type or else its extension. */
+export function isImage(filename: string | undefined, contentType: string | undefined): boolean {
+  if (contentType !== undefined) return contentType.toLowerCase().startsWith('image/');
+  const dot = filename?.lastIndexOf('.') ?? -1;
+  return dot >= 0 && IMAGE_EXTENSIONS.has(filename!.slice(dot + 1).toLowerCase());
+}
+
+/** Whether the text is only links (with a scheme, as Discord previews them; `<…>` too) and space. Anything else
+ *  someone wrote is the joke, so their words show alone. */
+export function isLinkOnly(content: string): boolean {
+  const parts = content.split(/\s+/).filter(Boolean);
+  return parts.length > 0 && parts.every((w) => /^<?https?:\/\/[^\s<>]+>?$/.test(w));
+}
+
+/** Whether a fresh copy of the message may have a picture to show: an image file, an image or GIF preview, or the
+ *  thumbnail of a link preview when the message is only a link. */
+export function mayHaveImage(m: ArchivedMessage): boolean {
+  return m.attachmentCount > m.attachments.length
+    || m.attachments.some((a) => isImage(a.filename, a.contentType))
+    || m.embeds.some((e) => IMAGE_EMBED_TYPES.has(e.type ?? ''))
+    || (isLinkOnly(m.content) && m.embeds.some((e) => LINK_EMBED_TYPES.has(e.type ?? '')));
 }
 
 /** Discord's markup made readable: `<@id>` → "@Name", `<#id>` → "#channel", `<@&id>` → "@Role", `<:pog:123>` → ":pog:". */
@@ -122,7 +155,7 @@ export class MostLiked {
       ranked.push({
         id: m.id, channelID: m.channelID, authorID: m.authorID,
         authorName: archive.users[m.authorID]?.displayName ?? unknownName(m.authorID),
-        timestamp: m.timestamp, quote: quote(m, archive), likes: n, topReaction: top?.emoji,
+        timestamp: m.timestamp, quote: quote(m, archive), likes: n, topReaction: top?.emoji, mayHaveImage: mayHaveImage(m),
       });
     }
     ranked.sort((x, y) => y.likes - x.likes || x.timestamp - y.timestamp || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
@@ -248,7 +281,24 @@ export class AwardExamples {
     }
   }
 
+  /** Channels whose examples are never quoted on stage. Kept in step with the server's NSFW channels. */
+  nsfwChannels = new Set<string>();
+
   matches(boardID: string, entry: Entry): Example[] {
     return this.byBoard.get(boardID)?.get(peopleKey(entry.people)) ?? [];
+  }
+
+  /** The match to quote on stage: the most-reacted one with text, outside NSFW channels; ties go to the most recent. */
+  quote(boardID: string, entry: Entry): Example | undefined {
+    let best: Example | undefined;
+    for (const e of this.matches(boardID, entry)) {
+      if (e.text === '' || this.isNSFW(e)) continue;
+      if (!best || compareTuples([e.reactions, e.date, e.messageID], [best.reactions, best.date, best.messageID]) > 0) best = e;
+    }
+    return best;
+  }
+
+  isNSFW(example: Example): boolean {
+    return this.nsfwChannels.has(example.channelID);
   }
 }

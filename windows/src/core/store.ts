@@ -4,6 +4,8 @@ import * as path from 'node:path';
 import type { ServerArchive } from './types';
 import { type AwardSettings, DEFAULT_MIN_MESSAGES, defaultAwardSettings } from './awards';
 import { type LikeRule, DEFAULT_LIKE_EMOJI, defaultLikeRule } from './likes';
+import { DEFAULT_RARE_MINIMUM, RARE_MODE_TITLES, type RareMode, type RareRule, defaultRareRule } from './shareOfTotal';
+import { type ScoringSettings, parseScoring, serializeScoring, wholeNumber } from './scoring';
 
 /** ISO 8601 without fractional seconds, which the Mac app's decoder can't read. */
 export const isoDate = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -171,6 +173,72 @@ export class ArchiveStore {
   }
   saveLikeRule(guildID: string, rule: LikeRule) {
     this.writeAtomic(this.file(`${guildID}-like-rule.json`), JSON.stringify({ emoji: rule.emoji, mode: rule.mode }));
+  }
+
+  // MARK: Award show settings
+
+  /** A single ID saved in its own text file. Null when the file is missing or blank. */
+  private readID(name: string): string | null {
+    try {
+      const id = fs.readFileSync(this.file(name), 'utf8').trim();
+      return id === '' ? null : id;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Null or blank deletes the file. */
+  private saveID(name: string, id: string | null) {
+    const trimmed = id?.trim() ?? '';
+    if (trimmed === '') this.remove(name);
+    else this.writeAtomic(this.file(name), trimmed);
+  }
+
+  /** The user ID of whoever hosts this server's show; their messages never count as votes. Null when nobody's picked. */
+  showHostID(guildID: string) { return this.readID(`${guildID}-show-host.txt`); }
+  saveShowHostID(guildID: string, userID: string | null) { this.saveID(`${guildID}-show-host.txt`, userID); }
+
+  /** The channel whose messages are read as votes. Named for the single show channel that came before separate vote
+   *  and post channels. Null when none is picked. */
+  voteChannelID(guildID: string) { return this.readID(`${guildID}-show-channel.txt`); }
+  saveVoteChannelID(guildID: string, channelID: string | null) { this.saveID(`${guildID}-show-channel.txt`, channelID); }
+
+  /** The most awards one person can win in this server's show. Null when there's no limit. */
+  maxAwardsPerPerson(guildID: string): number | null {
+    const n = wholeNumber(this.readID(`${guildID}-max-awards.txt`) ?? undefined);
+    return n !== null && n > 0 ? n : null;
+  }
+  /** Null or zero (no limit) deletes the file. */
+  saveMaxAwardsPerPerson(guildID: string, limit: number | null) {
+    this.saveID(`${guildID}-max-awards.txt`, limit && limit > 0 ? String(limit) : null);
+  }
+
+  /** When this server's rare awards show their share of the total, e.g. "atLeast 10". Always when nothing's saved. */
+  rareShareRule(guildID: string): RareRule {
+    const parts = this.readID(`${guildID}-rare-shares.txt`)?.split(' ');
+    const mode = parts?.[0] as RareMode | undefined;
+    if (!parts || !mode || !(mode in RARE_MODE_TITLES)) return defaultRareRule();
+    return { mode, minimum: wholeNumber(parts[1]) ?? DEFAULT_RARE_MINIMUM };
+  }
+  /** The default rule deletes the file. */
+  saveRareShareRule(guildID: string, rule: RareRule) {
+    const isDefault = rule.mode === 'always' && rule.minimum === DEFAULT_RARE_MINIMUM;
+    this.saveID(`${guildID}-rare-shares.txt`, isDefault ? null : `${rule.mode} ${rule.minimum}`);
+  }
+
+  /** This server's scoring mode, saved as e.g. "both 100 cap", plus the spotlight threshold when it's on. */
+  scoringSettings(guildID: string): ScoringSettings {
+    try {
+      return parseScoring(fs.readFileSync(this.file(`${guildID}-scoring.txt`), 'utf8'));
+    } catch {
+      return parseScoring(null);
+    }
+  }
+  /** The defaults delete the file. */
+  saveScoringSettings(guildID: string, settings: ScoringSettings) {
+    const text = serializeScoring(settings);
+    if (text === null) this.remove(`${guildID}-scoring.txt`);
+    else this.writeAtomic(this.file(`${guildID}-scoring.txt`), text);
   }
 
   /** The fewest messages for the per-message boards in the CSV, from the Mac app's scoring file. */

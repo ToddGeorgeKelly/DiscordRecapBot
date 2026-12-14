@@ -44,6 +44,15 @@ export function standardCompare(a: string, b: string): number {
   return c !== 0 ? c : a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** Swift's tuple `<`: the first unequal element decides, strings by plain code-unit order (not localized). */
+export function compareTuples(a: readonly (string | number)[], b: readonly (string | number)[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return a.length - b.length;
+}
+
 export function shortID(id: string): string {
   return id.slice(-4);
 }

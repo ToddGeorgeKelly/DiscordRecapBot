@@ -200,6 +200,7 @@ function ServerRows({ snapshot, selection, select }: { snapshot: ResultsSnapshot
     <div className="server-rows">
       {row({ kind: 'omitted' }, '🙈', `Omitted people (${snapshot.omitted.length})`)}
       {row({ kind: 'manageAwards' }, '🎛️', 'Manage awards')}
+      {row({ kind: 'awardShow' }, '📺', 'Award show')}
       {row({ kind: 'likes' }, '❤️', `Likes: ${LIKE_MODE_TITLES[snapshot.likeRule.mode]}`)}
       {group('Awards', true, () => awardRows(ALL_AWARDS, snapshot.boards))}
       {group('🔞 After Hours', false, () => (

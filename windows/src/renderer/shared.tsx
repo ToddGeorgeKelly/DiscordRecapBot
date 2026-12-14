@@ -16,6 +16,7 @@ export function errorText(error: unknown): string {
 
 export type Page =
   | { kind: 'omitted' } | { kind: 'manageAwards' } | { kind: 'nsfwChannels' } | { kind: 'likes' } | { kind: 'haikus' }
+  | { kind: 'awardShow' }
   | { kind: 'award'; id: string } | { kind: 'board'; id: string };
 
 export interface Selection {

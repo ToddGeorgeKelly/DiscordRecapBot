@@ -13,6 +13,10 @@ await Promise.all([
   esbuild.build({ ...common, entryPoints: ['src/main/scanWorker.ts'], outfile: 'dist/scanWorker.js', platform: 'node', format: 'cjs' }),
   esbuild.build({ ...common, entryPoints: ['src/renderer/App.tsx'], outfile: 'dist/renderer.js', platform: 'browser', format: 'iife',
     jsx: 'automatic', define: { 'process.env.NODE_ENV': production ? '"production"' : '"development"' } }),
+  esbuild.build({ ...common, entryPoints: ['src/renderer/stage/StageApp.tsx'], outfile: 'dist/stage.js', platform: 'browser', format: 'iife',
+    jsx: 'automatic', define: { 'process.env.NODE_ENV': production ? '"production"' : '"development"' } }),
 ]);
 cpSync('src/renderer/index.html', 'dist/index.html');
 cpSync('src/renderer/styles.css', 'dist/styles.css');
+cpSync('src/renderer/stage/stage.html', 'dist/stage.html');
+cpSync('src/renderer/stage/stage.css', 'dist/stage.css');

@@ -7,6 +7,10 @@ import { type Guild, type Loaded, type ScanStatus, Sidebar } from './Sidebar';
 import { LeaderboardPage } from './LeaderboardPage';
 import { HaikuPage, LikesPage, ManageAwardsPage, NSFWPage, OmitPage, SetupGuide } from './SettingsPages';
 import { Empty, type Selection, api, errorText } from './shared';
+import type { ShowSnapshot } from '../core/showSnapshot';
+import type { MusicSection } from '../core/showMusic';
+import { AwardShowPage } from './AwardShowPage';
+import { followStage } from './music';
 
 function App() {
   const [token, setToken] = useState('');
@@ -20,8 +24,32 @@ function App() {
   const [results, setResults] = useState<Record<string, Loaded>>({});
   const [expanded, setExpandedSet] = useState<Set<string>>(new Set());
   const [selection, setSelection] = useState<Selection | null>(null);
+  // Running award shows by server (null = not started), and the servers with a stage window open.
+  const [shows, setShows] = useState<Record<string, ShowSnapshot | null>>({});
+  const [stageGuilds, setStageGuilds] = useState<string[]>([]);
   const resultsRef = useRef(results);
   resultsRef.current = results;
+
+  const setShow = useCallback((guildID: string, snapshot: ShowSnapshot | null) => {
+    setShows((s) => ({ ...s, [guildID]: snapshot }));
+  }, []);
+
+  const loadShow = useCallback(async (guildID: string) => {
+    try { setShow(guildID, await api.show('show:get', guildID)); } catch { /* the page says it couldn't load */ }
+  }, [setShow]);
+
+  useEffect(() => {
+    const offShow = api.onShowChanged(({ guildID, snapshot }) => setShow(guildID, snapshot as ShowSnapshot | null));
+    const offStages = api.onStagesChanged((ids) => { setStageGuilds(ids); ids.forEach(loadShow); });
+    api.openStages().then(setStageGuilds);
+    return () => { offShow(); offStages(); };
+  }, []);
+
+  // The music follows the newest open stage, as the Mac app's follows its stage window. "Starting soon", before the
+  // show starts, plays the Stand by song.
+  const musicGuild = stageGuilds[stageGuilds.length - 1];
+  const musicSection: MusicSection | null = musicGuild ? (shows[musicGuild]?.musicSection ?? 'standBy') : null;
+  useEffect(() => { followStage(musicSection); }, [musicSection]);
 
   const load = useCallback(async (guildID: string) => {
     setResults((r) => ({ ...r, [guildID]: 'loading' }));
@@ -129,7 +157,12 @@ function App() {
           </div>
         )}
         <div className="detail-scroll">
-          <Detail selection={selection} snapshot={current} hasServers={servers.length > 0} change={change} />
+          {selection?.page.kind === 'awardShow' && current ? (
+            <AwardShowPage key={current.guildID} snapshot={current} show={shows[current.guildID]} setShow={setShow}
+              loadShow={loadShow} hasToken={token.trim() !== ''} />
+          ) : (
+            <Detail selection={selection} snapshot={current} hasServers={servers.length > 0} change={change} />
+          )}
         </div>
       </main>
     </div>
@@ -159,6 +192,8 @@ function Detail({ selection, snapshot, hasServers, change }: {
       return <LikesPage snapshot={snapshot} onChange={(rule) => change('setLikeRule', guildID, rule)} />;
     case 'haikus':
       return <HaikuPage snapshot={snapshot} />;
+    case 'awardShow':
+      return null;
     case 'award':
     case 'board': {
       const boards = [...snapshot.boards, ...snapshot.afterHoursBoards];

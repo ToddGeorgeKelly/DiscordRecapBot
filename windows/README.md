@@ -14,10 +14,18 @@ It's a port of the Mac app's core to Electron, so it looks and works the same wa
 - Raw Stats boards, Accidental Haikus
 - Omitted people (with "Omit people no longer in the server"), Manage awards, NSFW channels, Likes
 - Export leaderboards (CSV) and raw data (JSON)
+- The award show: an "Award show" page under each server (Live and Settings) and a 1920×1080 stage in its own
+  window that scales to fit. Predictions by hand or from a vote channel, number rounds, the full chart, Please stand
+  by, finale haikus, the prediction scoreboard, and show music. On the stage: Space or → advances, ← goes back,
+  Esc returns to the grid, M mutes, F11 is full screen. Ctrl+Enter reveals from the host page.
 
-Not here yet (Mac only for now): the award show stage and host page, show music, custom awards and renames,
-Server Mosts and game roles, `!recap` slides and posting, voting, and winner roles. Custom award settings saved by the
-Mac app are left untouched.
+How the show differs from the Mac app:
+- Show music takes MP3, M4A and WAV; AIFF won't play on Windows.
+- Certified Banger's winning message shows its text; pictures in it aren't drawn on the stage yet.
+- No GIF reveals, slide posting or winner roles, and no Server Mosts column.
+
+Not here yet (Mac only for now): custom awards and renames (House Rules), Server Mosts and game roles, and
+`!recap` slides and posting. Custom award settings saved by the Mac app are left untouched.
 
 ## Moving scans between Mac and PC
 
@@ -42,7 +50,7 @@ GitHub's Windows machines.
 
 - `src/core` — the Mac app's model code, ported line for line: Discord client, scanner, archive store, stats, awards, likes
 - `src/main` — Electron main process; the scan and the number crunching each run on their own thread
-- `src/renderer` — the window (React)
+- `src/renderer` — the window (React); `src/renderer/stage` is the award show's stage window
 - `test` — ported tests, plus a full scan against a fake Discord
 
 Emoji are drawn by Windows' own emoji font rather than Twemoji.

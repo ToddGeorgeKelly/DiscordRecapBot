@@ -215,6 +215,11 @@ export class DiscordClient {
     }
   }
 
+  /** Up to 100 messages newer than `afterID`, for reading votes from chat. Discord returns them newest first. */
+  messagesAfter(channelID: string, afterID: string): Promise<DiscordMessage[]> {
+    return this.get<DiscordMessage[]>(`channels/${channelID}/messages`, { after: afterID, limit: '100' });
+  }
+
   async reactors(channelID: string, messageID: string, emojiKey: string): Promise<DiscordUser[]> {
     const encoded = encodeURIComponent(emojiKey).replace(/%3A/gi, ':');
     const users: DiscordUser[] = [];

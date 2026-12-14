@@ -1,9 +1,10 @@
 // Builds and keeps each saved server's results off the main thread, since big servers take seconds to crunch.
 import { parentPort, workerData } from 'node:worker_threads';
 import { ArchiveStore } from '../core/store';
-import { ServerResults } from '../core/results';
+import { ServerResults, avatarURL } from '../core/results';
 import type { AwardSettings } from '../core/awards';
 import type { LikeRule } from '../core/likes';
+import { type ShowAction, type ShowSettings, ShowHost } from './showHost';
 
 const store = new ArchiveStore(workerData.directory as string);
 const results = new Map<string, ServerResults>();
@@ -30,7 +31,23 @@ function get(guildID: string): ServerResults {
 
 type Request = { id: number; type: string; guildID: string; value?: any };
 
+// The award shows live here beside their results; changes they make on their own (votes from chat) go to the windows.
+const shows = new ShowHost(store, get, (guildID, snapshot) => parentPort!.postMessage({ event: 'show', guildID, snapshot }));
+
 const handlers: Record<string, (r: Request) => unknown> = {
+  setToken: ({ value }) => { shows.setToken(value as string); return null; },
+  'show:get': ({ guildID }) => shows.snapshot(guildID),
+  'show:start': ({ guildID }) => shows.start(guildID),
+  'show:update': ({ guildID, value }) => shows.update(guildID, value as ShowAction),
+  'show:standBy': ({ guildID, value }) => shows.setStandingBy(guildID, value as boolean),
+  'show:settings': ({ guildID }) => shows.settings(guildID),
+  'show:saveSetting': ({ guildID, value }) => shows.saveSetting(guildID, value as Partial<ShowSettings>),
+  'show:suggestion': ({ guildID }) => shows.suggestion(guildID),
+  // What the stage window needs besides the show: the server's name and everyone's avatar.
+  'show:stageInfo': ({ guildID }) => {
+    const a = get(guildID).archive;
+    return { guildName: a.guildName, users: Object.values(a.users).map((u) => ({ id: u.id, name: u.displayName, isBot: u.isBot, avatarURL: avatarURL(u, a.guildID) })) };
+  },
   load: ({ guildID }) => load(guildID)?.snapshot() ?? null,
   forget: ({ guildID }) => { results.delete(guildID); return null; },
   setOmitted: ({ guildID, value }) => {
@@ -68,11 +85,11 @@ const handlers: Record<string, (r: Request) => unknown> = {
   csv: ({ guildID }) => get(guildID).csv(store.minMessages(guildID)),
 };
 
-parentPort!.on('message', (request: Request) => {
+parentPort!.on('message', async (request: Request) => {
   try {
     const handler = handlers[request.type];
     if (!handler) throw new Error(`Unknown request ${request.type}`);
-    parentPort!.postMessage({ id: request.id, result: handler(request) });
+    parentPort!.postMessage({ id: request.id, result: await handler(request) });
   } catch (error) {
     parentPort!.postMessage({ id: request.id, error: error instanceof Error ? error.message : String(error) });
   }

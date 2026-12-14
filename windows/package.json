@@ -1,0 +1,71 @@
+{
+  "name": "discord-recap-bot",
+  "version": "1.0.0",
+  "description": "Year in Review for your Discord server: scan a year of messages and crown the winners. Windows version.",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs --production",
+    "start": "node build.mjs && electron .",
+    "test": "node test/run.mjs",
+    "typecheck": "tsc -p .",
+    "dist": "node build.mjs --production && electron-builder --win"
+  },
+  "author": "TK",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2"
+  },
+  "productName": "Discord Recap Bot",
+  "private": true,
+  "build": {
+    "appId": "com.tk.discordrecapbot",
+    "productName": "Discord Recap Bot",
+    "copyright": "Copyright © 2026 TK",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.map",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Discord-Recap-Bot-${version}-win-x64.${ext}",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "Discord Recap Bot",
+      "artifactName": "Discord-Recap-Bot-Setup-${version}.${ext}"
+    }
+  }
+}
